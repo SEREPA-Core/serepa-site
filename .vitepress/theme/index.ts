@@ -10,6 +10,7 @@ import AsconGenerator from './components/AsconGenerator.vue'
 import SerepaInstructionCodec from './components/SerepaInstructionCodec.vue'
 import RegisterTaintSim from './components/RegisterTaintSim.vue'
 import CacheFsmSim from './components/CacheFsmSim.vue'
+import RotSessionKeySim from './components/RotSessionKeySim.vue'
 import './custom.css'
 
 export default {
@@ -19,5 +20,6 @@ export default {
     app.component('SerepaInstructionCodec', SerepaInstructionCodec)
     app.component('RegisterTaintSim', RegisterTaintSim)
     app.component('CacheFsmSim', CacheFsmSim)
+    app.component('RotSessionKeySim', RotSessionKeySim)
   }
 } satisfies Theme

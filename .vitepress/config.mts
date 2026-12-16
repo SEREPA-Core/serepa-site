@@ -22,7 +22,8 @@ export default defineConfig({
           { text: 'ASCON-128a CT & Tag Generator', link: '/tools/ascon-generator' },
           { text: 'LENC* / SENC* Instruction Codec', link: '/tools/instruction-codec' },
           { text: '3-Stage Register Taint Simulator', link: '/tools/taint-simulator' },
-          { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' }
+          { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' },
+          { text: 'RoT & Session Key Simulator', link: '/tools/rot-session-key' }
         ]
       }
     ],
@@ -48,7 +49,8 @@ export default defineConfig({
           { text: 'ASCON-128a CT & Tag Generator', link: '/tools/ascon-generator' },
           { text: 'LENC* / SENC* Instruction Codec', link: '/tools/instruction-codec' },
           { text: '3-Stage Register Taint Simulator', link: '/tools/taint-simulator' },
-          { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' }
+          { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' },
+          { text: 'RoT & Session Key Simulator', link: '/tools/rot-session-key' }
         ]
       }
     ],
