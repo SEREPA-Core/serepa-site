@@ -25,7 +25,7 @@
 ## Microarchitecture Block Diagram
 
 <div class="serepa-diagram-frame">
-  <img src="/serepa-site/images/SEREPA_MIC_ARCH.png" alt="SEREPA Microarchitecture Block Diagram" />
+  <img src="/images/SEREPA_MIC_ARCH.png" alt="SEREPA Microarchitecture Block Diagram" />
   <div class="serepa-diagram-caption">
     SEREPA Microarchitecture: TCB placement across CVA6 pipeline, GPR/FPR/Cacheline trackers, Key Manager/RoT, and ASCON-128a controller.
   </div>
