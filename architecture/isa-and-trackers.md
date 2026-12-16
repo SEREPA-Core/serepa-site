@@ -28,3 +28,14 @@ Tracks `valid`, `sensitive`, and `dirty` state across all `64 sets × 8 ways` (`
 - Marks lines `Dirty=1` on `SENC*` or normal store hits to an existing line.
 - On victim eviction (`wb_query_valid_i`), signals `wb_is_sensitive_o` so **any** dirty sensitive victim—whether dirtied by `SENC*` or a standard store—is encrypted with a fresh PRNG nonce before leaving the chip.
 - Preserves dirty sensitive state across `FENCE.I` / D$ flushes (`flush_i` .. `flush_ack_i`) until write-backs complete.
+
+## Three-Stage Register Protection Pipeline (`SEREPA_HOST_2026` Fig. 1)
+
+SEREPA enforces register confidentiality across three coordinated pipeline stages while keeping all architectural taint updates strictly non-speculative:
+
+1. **Decode Stage (`core/id_stage.sv` / `core/serepa_smu.sv`):**
+   - The combinational **Security Management Unit (`u_serepa_smu`)** inspects decoded source/destination operands (`rs1`, `rs2`, `rs3`, `rd`, `LENC*`/`SENC*`) against the committed `gpr_sens_q` and `fpr_sens_q` vectors from `commit_stage.sv`, evaluating operand sensitivity (`src_is_sensitive_o`, `rd_sets_sensitive_o`, `rd_clears_sensitive_o`) and generating Issue-stage read-gating masks (`gpr_read_gate_mask_o`, `fpr_read_gate_mask_o`).
+2. **Issue Stage (`core/issue_read_operands.sv` / `core/ariane_regfile_ff.sv`):**
+   - Combinational operand read-gating (`AND`-masking via `gpr_read_gate_mask_i` / `fpr_read_gate_mask_i`) zeroes sensitive regfile read ports on trap/privilege-return boundaries (`exception_o.valid || eret_i`), paired with physical register scrubbing (`scrub_mask_i`) inside `ariane_regfile_ff.sv`.
+3. **Commit Stage (`core/commit_stage.sv` / `core/secure_gprs.sv`):**
+   - Performs non-speculative `gpr_sens_q` / `fpr_sens_q` bitvector updates and architectural policy enforcement (`mcause = 24, 25`), immune to branch-misprediction taint corruption.
