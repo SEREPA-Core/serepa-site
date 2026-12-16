@@ -596,12 +596,10 @@ const SCENARIOS: Scenario[] = [
 ]
 
 interface CacheMiniSlot { way: number; valid: boolean; addr: string; sensitive: boolean; dirty: boolean }
-const makeMiniCache = (): CacheMiniSlot[] => [
-  { way: 0, valid: false, addr: '—', sensitive: false, dirty: false },
-  { way: 1, valid: false, addr: '—', sensitive: false, dirty: false },
-  { way: 2, valid: false, addr: '—', sensitive: false, dirty: false },
-  { way: 3, valid: false, addr: '—', sensitive: false, dirty: false }
-]
+const makeMiniCache = (): CacheMiniSlot[] =>
+  Array.from({ length: 8 }, (_, way) => ({
+    way, valid: false, addr: '—', sensitive: false, dirty: false
+  }))
 const cacheWays = ref<CacheMiniSlot[]>(makeMiniCache())
 const decFsm = ref('DEC_IDLE')
 const encFsm = ref('ENC_IDLE')
@@ -629,6 +627,24 @@ const customRs1 = ref(8)
 const customRs2 = ref(10)
 
 const ALL_SCENARIOS = [...SCENARIOS, ...(SEREPA_57_SCENARIOS as Scenario[])]
+
+const curatedGroups = computed(() => {
+  const map: Record<string, Scenario[]> = {}
+  for (const sc of SCENARIOS) {
+    if (!map[sc.category]) map[sc.category] = []
+    map[sc.category].push(sc)
+  }
+  return map
+})
+
+const suiteGroups = computed(() => {
+  const map: Record<string, Scenario[]> = {}
+  for (const sc of (SEREPA_57_SCENARIOS as Scenario[])) {
+    if (!map[sc.category]) map[sc.category] = []
+    map[sc.category].push(sc)
+  }
+  return map
+})
 const activeScenario = computed(() => ALL_SCENARIOS.find((s) => s.id === selectedId.value) ?? ALL_SCENARIOS[0])
 
 function stopAuto() {
@@ -845,14 +861,14 @@ function runCustom() {
         <div class="sim-select-wrap">
           <label for="scen-select">Scenario (20 Curated + 57 SEREPA Suite Tests):</label>
           <select id="scen-select" v-model="selectedId" @change="selectScenario">
-            <optgroup label="Curated 20-24 Step Scenarios (20)">
-              <option v-for="s in SCENARIOS" :key="s.id" :value="s.id">
-                [{{ s.category }}] {{ s.title }}
+            <optgroup v-for="(list, cat) in curatedGroups" :key="'c-' + cat" :label="`Curated — ${cat} (${list.length})`">
+              <option v-for="s in list" :key="s.id" :value="s.id">
+                {{ s.title }}
               </option>
             </optgroup>
-            <optgroup label="SEREPA 57-Test Verification Suite (57)">
-              <option v-for="s in SEREPA_57_SCENARIOS" :key="s.id" :value="s.id">
-                [{{ s.category }}] {{ s.title }}
+            <optgroup v-for="(list, grp) in suiteGroups" :key="'s-' + grp" :label="`${grp} (${list.length})`">
+              <option v-for="s in list" :key="s.id" :value="s.id">
+                {{ s.title }}
               </option>
             </optgroup>
           </select>
@@ -949,25 +965,7 @@ function runCustom() {
         </div>
       </div>
 
-            <div class="reg-section-title">Live D-Cache Set &amp; Dual-FSM (`secure_cachelines` + `dec_fsm_q` / `enc_fsm_q`)</div>
-      <div class="mini-cache-strip">
-        <div class="mini-fsm-row">
-          <span><strong>dec_fsm_q:</strong> <code>{{ decFsm }}</code></span>
-          <span><strong>enc_fsm_q:</strong> <code>{{ encFsm }}</code></span>
-        </div>
-        <div class="mini-ways-grid">
-          <div v-for="w in cacheWays" :key="w.way" class="mini-way" :class="{ sens: w.valid && w.sensitive }">
-            <span>Way {{ w.way }}</span>
-            <code>{{ w.addr }}</code>
-            <span>{{ w.valid ? (w.sensitive ? 'SENS' : 'CLEAN') : 'EMPTY' }}{{ w.dirty ? '·DIRTY' : '' }}</span>
           </div>
-        </div>
-      </div>
-
-      <div v-if="execLog.length > 0" class="sim-log">
-        <div v-for="(l, i) in execLog" :key="i">{{ l }}</div>
-      </div>
-    </div>
 
     <aside ref="sidebarEl" class="sim-sidebar">
       <div class="sidebar-hdr">Scenario Trace &amp; Comments</div>
@@ -985,6 +983,46 @@ function runCustom() {
         <div class="side-cmt">{{ st.comment }}</div>
       </div>
     </aside>
+  </div>
+
+  <div class="cache-full-panel">
+    <div class="cache-full-hdr">
+      <span>Live 8-Way D-Cache Set &amp; Dual-FSM (`secure_cachelines` + `dec_fsm_q` / `enc_fsm_q`)</span>
+      <div class="mini-fsm-row">
+        <span><strong>dec_fsm_q:</strong> <code>{{ decFsm }}</code></span>
+        <span><strong>enc_fsm_q:</strong> <code>{{ encFsm }}</code></span>
+      </div>
+    </div>
+    <table class="cache-full-table">
+      <thead>
+        <tr>
+          <th>Way</th>
+          <th>Valid</th>
+          <th>Cacheline Address</th>
+          <th>Dirty</th>
+          <th>Sensitive</th>
+          <th>Policy / Eviction Behavior</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="w in cacheWays" :key="w.way" :class="{ sensrow: w.valid && w.sensitive }">
+          <td>Way {{ w.way }}</td>
+          <td>{{ w.valid ? 'YES' : 'NO' }}</td>
+          <td><code>{{ w.addr }}</code></td>
+          <td>{{ w.dirty ? 'YES' : 'NO' }}</td>
+          <td><strong>{{ w.sensitive ? 'YES' : 'NO' }}</strong></td>
+          <td>
+            <span v-if="!w.valid">Empty slot</span>
+            <span v-else-if="w.sensitive && w.dirty">Protected &amp; Dirty — ASCON-128a encrypt + fresh PRNG nonce on eviction (WB_EVICT)</span>
+            <span v-else-if="w.sensitive">Protected (Clean) — Normal load/store traps mcause=25</span>
+            <span v-else>Non-sensitive standard cache line</span>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <div v-if="execLog.length > 0" class="sim-log">
+      <div v-for="(l, i) in execLog" :key="i">{{ l }}</div>
+    </div>
   </div>
 </template>
 
@@ -1199,6 +1237,34 @@ function runCustom() {
 .mini-way.sens {
   border-color: #ef232a;
   background: rgba(239, 35, 42, 0.16);
+  color: #ffffff;
+}
+
+.cache-full-panel {
+  margin-top: 1rem;
+  padding: 1.15rem;
+  border-radius: 14px;
+  background: #101318;
+  border: 1px solid rgba(239, 35, 42, 0.35);
+  width: 100%;
+}
+.cache-full-hdr {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #fca5a5;
+}
+.cache-full-table {
+  width: 100%;
+  margin-bottom: 0.75rem;
+}
+.cache-full-table tr.sensrow td {
+  background: rgba(239, 35, 42, 0.14);
   color: #ffffff;
 }
 </style>
