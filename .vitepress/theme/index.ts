@@ -11,6 +11,7 @@ import SerepaInstructionCodec from './components/SerepaInstructionCodec.vue'
 import RegisterTaintSim from './components/RegisterTaintSim.vue'
 import CacheFsmSim from './components/CacheFsmSim.vue'
 import RotSessionKeySim from './components/RotSessionKeySim.vue'
+import SerepaFullDemo from './components/SerepaFullDemo.vue'
 import './custom.css'
 
 export default {
@@ -21,5 +22,6 @@ export default {
     app.component('RegisterTaintSim', RegisterTaintSim)
     app.component('CacheFsmSim', CacheFsmSim)
     app.component('RotSessionKeySim', RotSessionKeySim)
+    app.component('SerepaFullDemo', SerepaFullDemo)
   }
 } satisfies Theme

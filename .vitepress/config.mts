@@ -16,6 +16,7 @@ export default defineConfig({
       { text: 'Home', link: '/' },
       { text: 'Architecture', link: '/architecture/overview' },
       { text: 'Security Policy', link: '/security/exceptions' },
+      { text: 'Full Demo', link: '/tools/full-demo' },
       {
         text: 'Interactive Tools',
         items: [
@@ -23,6 +24,7 @@ export default defineConfig({
           { text: 'LENC* / SENC* Instruction Codec', link: '/tools/instruction-codec' },
           { text: '3-Stage Register Taint Simulator', link: '/tools/taint-simulator' },
           { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' },
+          { text: 'Full SEREPA Live Demo', link: '/tools/full-demo' },
           { text: 'RoT & Session Key Simulator', link: '/tools/rot-session-key' }
         ]
       }
@@ -50,6 +52,7 @@ export default defineConfig({
           { text: 'LENC* / SENC* Instruction Codec', link: '/tools/instruction-codec' },
           { text: '3-Stage Register Taint Simulator', link: '/tools/taint-simulator' },
           { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' },
+          { text: 'Full SEREPA Live Demo', link: '/tools/full-demo' },
           { text: 'RoT & Session Key Simulator', link: '/tools/rot-session-key' }
         ]
       }
