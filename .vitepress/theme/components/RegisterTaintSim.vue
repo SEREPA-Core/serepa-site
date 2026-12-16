@@ -606,6 +606,7 @@ const encFsm = ref('ENC_IDLE')
 const sidebarEl = ref<HTMLElement | null>(null)
 const gprSens = ref<boolean[]>(Array(32).fill(false))
 const fprSens = ref<boolean[]>(Array(32).fill(false))
+const searchQuery = ref<string>('')
 const selectedId = ref<string>(SCENARIOS[0].id)
 const stepIdx = ref<number>(0)
 const trappedStep = ref<number | null>(null)
@@ -628,9 +629,16 @@ const customRs2 = ref(10)
 
 const ALL_SCENARIOS = [...SCENARIOS, ...(SEREPA_57_SCENARIOS as Scenario[])]
 
+const matchesQuery = (sc: Scenario) => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return true
+  return sc.title.toLowerCase().includes(q) || sc.category.toLowerCase().includes(q) || sc.id.toLowerCase().includes(q)
+}
+
 const curatedGroups = computed(() => {
   const map: Record<string, Scenario[]> = {}
   for (const sc of SCENARIOS) {
+    if (!matchesQuery(sc)) continue
     if (!map[sc.category]) map[sc.category] = []
     map[sc.category].push(sc)
   }
@@ -640,11 +648,14 @@ const curatedGroups = computed(() => {
 const suiteGroups = computed(() => {
   const map: Record<string, Scenario[]> = {}
   for (const sc of (SEREPA_57_SCENARIOS as Scenario[])) {
+    if (!matchesQuery(sc)) continue
     if (!map[sc.category]) map[sc.category] = []
     map[sc.category].push(sc)
   }
   return map
 })
+
+const filteredCount = computed(() => ALL_SCENARIOS.filter(matchesQuery).length)
 const activeScenario = computed(() => ALL_SCENARIOS.find((s) => s.id === selectedId.value) ?? ALL_SCENARIOS[0])
 
 function stopAuto() {
@@ -859,7 +870,15 @@ function runCustom() {
     <div class="sim-main">
       <div class="sim-top-bar">
         <div class="sim-select-wrap">
-          <label for="scen-select">Scenario (20 Curated + 57 SEREPA Suite Tests):</label>
+          <div class="scen-hdr-row">
+            <label for="scen-select">Scenario ({{ filteredCount }} / {{ ALL_SCENARIOS.length }} matching):</label>
+            <input
+              v-model="searchQuery"
+              type="text"
+              class="scen-search"
+              placeholder="Search test name (e.g. lenc, fpu, evict, mret)..."
+            />
+          </div>
           <select id="scen-select" v-model="selectedId" @change="selectScenario">
             <optgroup v-for="(list, cat) in curatedGroups" :key="'c-' + cat" :label="`Curated — ${cat} (${list.length})`">
               <option v-for="s in list" :key="s.id" :value="s.id">
@@ -1266,5 +1285,24 @@ function runCustom() {
 .cache-full-table tr.sensrow td {
   background: rgba(239, 35, 42, 0.14);
   color: #ffffff;
+}
+
+.scen-hdr-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+.scen-search {
+  flex: 1;
+  min-width: 210px;
+  padding: 0.35rem 0.65rem;
+  border-radius: 7px;
+  background: #0b0d10;
+  border: 1px solid rgba(239, 35, 42, 0.4);
+  color: #f8fafc;
+  font-size: 0.8rem;
 }
 </style>
