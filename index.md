@@ -22,8 +22,8 @@ hero:
       text: Verification (57/57)
       link: /verification/regression
     - theme: alt
-      text: GitHub Repository
-      link: https://github.com/SEREPA-Core/serepa-site
+      text: SEREPA RTL Repository
+      link: https://github.com/SEREPA-Core/SEREPA
 
 features:
   - title: Cache-Line ASCON-128a Crypto
