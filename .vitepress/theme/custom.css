@@ -172,5 +172,15 @@ body {
   font-weight: 700 !important;
 }
 
-.wide-tool-page .VPDoc .container, .wide-tool-page .VPDoc .content, .wide-tool-page .VPDoc .content-container { max-width: 100% !important; }
-.wide-tool-page .VPDoc { padding-left: 1.25rem !important; padding-right: 1.25rem !important; }
+.wide-tool-page .VPDoc .container,
+.wide-tool-page .VPDoc .content,
+.wide-tool-page .VPDoc .content-container {
+  max-width: none !important;
+  width: 100% !important;
+}
+.wide-tool-page .VPDoc {
+  padding: 24px 24px 48px 24px !important;
+}
+.wide-tool-page .VPDoc .aside {
+  display: none !important;
+}

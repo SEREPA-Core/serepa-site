@@ -1,4 +1,5 @@
 ---
+aside: false
 pageClass: wide-tool-page
 ---
 <!--

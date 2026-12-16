@@ -530,7 +530,7 @@ function setTrapBranch(mode: TrapMode) {
 .prog-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #34d399); animation: pulseBar 1.2s ease-in-out infinite; }
 
 .soc-wrap { border: 1px solid var(--vp-c-divider); border-radius: 10px; background: #020617; padding: 0.45rem; overflow-x: auto; }
-.soc-svg { width: 100%; min-width: 760px; height: auto; display: block; }
+.soc-svg { width: 100%; min-width: 0; height: auto; display: block; }
 
 .tracker-strip-card { padding: 0.65rem 0.75rem; border-radius: 10px; border: 1px solid var(--vp-c-divider); background: var(--vp-c-bg-soft); }
 .strip-hdr { font-size: 0.78rem; font-weight: 700; margin-bottom: 0.45rem; color: var(--vp-c-text-2); }
