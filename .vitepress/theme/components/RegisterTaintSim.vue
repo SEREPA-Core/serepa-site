@@ -14,6 +14,7 @@ type OpType =
   | 'lw' | 'lui' | 'jal' | 'csrrw'
   | 'fmv_w_x' | 'fadd_s' | 'fmv_x_w' | 'fld'
   | 'sw' | 'sd' | 'fsw' | 'fsd' | 'sencw' | 'sencd'
+  | 'norm_ld_sens' | 'lenc_auth_fail'
   | 'ecall' | 'sret' | 'mret'
 
 interface SimInstr {
@@ -594,6 +595,17 @@ const SCENARIOS: Scenario[] = [
   }
 ]
 
+interface CacheMiniSlot { way: number; valid: boolean; addr: string; sensitive: boolean; dirty: boolean }
+const makeMiniCache = (): CacheMiniSlot[] => [
+  { way: 0, valid: false, addr: '—', sensitive: false, dirty: false },
+  { way: 1, valid: false, addr: '—', sensitive: false, dirty: false },
+  { way: 2, valid: false, addr: '—', sensitive: false, dirty: false },
+  { way: 3, valid: false, addr: '—', sensitive: false, dirty: false }
+]
+const cacheWays = ref<CacheMiniSlot[]>(makeMiniCache())
+const decFsm = ref('DEC_IDLE')
+const encFsm = ref('ENC_IDLE')
+const sidebarEl = ref<HTMLElement | null>(null)
 const gprSens = ref<boolean[]>(Array(32).fill(false))
 const fprSens = ref<boolean[]>(Array(32).fill(false))
 const selectedId = ref<string>(SCENARIOS[0].id)
@@ -630,6 +642,9 @@ onUnmounted(stopAuto)
 
 function resetSim() {
   stopAuto()
+  cacheWays.value = makeMiniCache()
+  decFsm.value = 'DEC_IDLE'
+  encFsm.value = 'ENC_IDLE'
   gprSens.value = Array(32).fill(false)
   fprSens.value = Array(32).fill(false)
   stepIdx.value = 0
@@ -657,6 +672,30 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   const r2s = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFpr[ins.rs2] : (ins.rs2 !== 0 && nextGpr[ins.rs2])) : false
   const srcSens = r1s || r2s
 
+  if (ins.op === 'norm_ld_sens') {
+    lastTrap.value = 'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)'
+    if (currentStepNum !== undefined) trappedStep.value = currentStepNum
+    gprSens.value = Array(32).fill(false)
+    fprSens.value = Array(32).fill(false)
+    decFsm.value = 'DEC_IDLE (Blocked by secure_cachelines)'
+    smuInfo.value = { srcSens: false, rdSets: false, rdClears: false, readGateActive: true }
+    lastEvent.value = `TRAP mcause=25! ${ins.asm} attempted a standard load on a Sensitive D-Cache line. Result zeroed, trap raised, and registers scrubbed.`
+    pushLog(`[TRAP mcause=25] ${ins.asm} -> blocked by secure_cachelines`)
+    return
+  }
+
+  if (ins.op === 'lenc_auth_fail') {
+    lastTrap.value = 'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)'
+    if (currentStepNum !== undefined) trappedStep.value = currentStepNum
+    gprSens.value = Array(32).fill(false)
+    fprSens.value = Array(32).fill(false)
+    decFsm.value = 'DEC_GATHER_META -> DEC_PROCESS (TAG MISMATCH) -> mcause=26'
+    smuInfo.value = { srcSens: false, rdSets: false, rdClears: false, readGateActive: true }
+    lastEvent.value = `TRAP mcause=26! ${ins.asm} failed ASCON-128a tag check. Unauthenticated line discarded, rd NOT written, and registers scrubbed.`
+    pushLog(`[TRAP mcause=26] ${ins.asm} -> ASCON tag mismatch, line discarded`)
+    return
+  }
+
   if (ins.op === 'mret' || ins.op === 'sret' || ins.op === 'ecall') {
     const kind = ins.op === 'ecall' ? 'Trap entry (ecall)' : `${ins.op.toUpperCase()} return`
     smuInfo.value = { srcSens: false, rdSets: false, rdClears: false, readGateActive: true }
@@ -676,7 +715,6 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
       fprSens.value = Array(32).fill(false)
       lastEvent.value = `TRAP! ${ins.asm} blocked at commit (rs2 is sensitive). Raised mcause=24 and scrubbed all sensitive registers.`
       pushLog(`[TRAP mcause=24] ${ins.asm} -> store suppressed, registers scrubbed`)
-      stopAuto()
       return
     }
     lastEvent.value = `Committed ${ins.asm}: rs2 is non-sensitive; store permitted.`
@@ -685,6 +723,9 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   }
 
   if (ins.op === 'sencw' || ins.op === 'sencd') {
+    const w0 = cacheWays.value[0]
+    w0.valid = true; if (w0.addr === '—') w0.addr = '0x80080000'; w0.sensitive = true; w0.dirty = true
+    encFsm.value = 'ENC_IDLE (D$ Dirty=1, Sensitive=1 — Encrypted on Evict)'
     smuInfo.value = { srcSens, rdSets: false, rdClears: false, readGateActive: false }
     lastEvent.value = `Committed ${ins.asm}: encrypted store permitted; D$ line marked Sensitive=1, Dirty=1.`
     pushLog(`[COMMIT] ${ins.asm} -> encrypted store allowed`)
@@ -694,6 +735,9 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   let sets = false
   let clears = false
   if (ins.op === 'lencd' || ins.op === 'lencwu') {
+    const slot = cacheWays.value.find(w => !w.valid) || cacheWays.value[0]
+    slot.valid = true; slot.addr = slot.way === 0 ? '0x80080000' : (slot.way === 1 ? '0x80080040' : '0x80080080'); slot.sensitive = true
+    decFsm.value = 'DEC_GATHER_META -> DEC_PROCESS -> FILL_CACHE_LINE (Sensitive=1)'
     sets = true
   } else if (ins.op === 'add' || ins.op === 'addi' || ins.op === 'fmv_w_x' || ins.op === 'fadd_s' || ins.op === 'fmv_x_w') {
     sets = srcSens
@@ -723,6 +767,15 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   fprSens.value = nextFpr
 }
 
+function scrollToStep(idx: number) {
+  requestAnimationFrame(() => {
+    const el = sidebarEl.value?.querySelector(`[data-step="${idx}"]`) as HTMLElement | null
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  })
+}
+
 function stepPreset() {
   if (stepIdx.value >= activeScenario.value.steps.length) {
     resetSim()
@@ -731,6 +784,7 @@ function stepPreset() {
   const idx = stepIdx.value
   executeInstr(activeScenario.value.steps[idx], idx)
   stepIdx.value++
+  scrollToStep(idx)
 }
 
 function toggleAutoPlay() {
@@ -895,17 +949,32 @@ function runCustom() {
         </div>
       </div>
 
+            <div class="reg-section-title">Live D-Cache Set &amp; Dual-FSM (`secure_cachelines` + `dec_fsm_q` / `enc_fsm_q`)</div>
+      <div class="mini-cache-strip">
+        <div class="mini-fsm-row">
+          <span><strong>dec_fsm_q:</strong> <code>{{ decFsm }}</code></span>
+          <span><strong>enc_fsm_q:</strong> <code>{{ encFsm }}</code></span>
+        </div>
+        <div class="mini-ways-grid">
+          <div v-for="w in cacheWays" :key="w.way" class="mini-way" :class="{ sens: w.valid && w.sensitive }">
+            <span>Way {{ w.way }}</span>
+            <code>{{ w.addr }}</code>
+            <span>{{ w.valid ? (w.sensitive ? 'SENS' : 'CLEAN') : 'EMPTY' }}{{ w.dirty ? '·DIRTY' : '' }}</span>
+          </div>
+        </div>
+      </div>
+
       <div v-if="execLog.length > 0" class="sim-log">
         <div v-for="(l, i) in execLog" :key="i">{{ l }}</div>
       </div>
     </div>
 
-    <aside class="sim-sidebar">
+    <aside ref="sidebarEl" class="sim-sidebar">
       <div class="sidebar-hdr">Scenario Trace &amp; Comments</div>
       <div
         v-for="(st, idx) in activeScenario.steps"
         :key="idx"
-        class="side-step"
+        class="side-step" :data-step="idx"
         :class="{
           done: idx < stepIdx && trappedStep !== idx,
           current: idx === stepIdx,
@@ -1094,4 +1163,42 @@ function runCustom() {
   margin-bottom: 0.25rem;
 }
 .side-cmt { font-size: 0.78rem; color: #cbd5e1; line-height: 1.38; }
+
+.mini-cache-strip {
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  background: #0b0d10;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 0.75rem;
+}
+.mini-fsm-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.76rem;
+  color: #cbd5e1;
+  margin-bottom: 0.45rem;
+}
+.mini-ways-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.35rem;
+}
+.mini-way {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.28rem 0.5rem;
+  border-radius: 6px;
+  background: #141820;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+.mini-way.sens {
+  border-color: #ef232a;
+  background: rgba(239, 35, 42, 0.16);
+  color: #ffffff;
+}
 </style>
