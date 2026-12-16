@@ -21,6 +21,9 @@ hero:
     - theme: alt
       text: Verification (57/57)
       link: /verification/regression
+    - theme: alt
+      text: GitHub Repository
+      link: https://github.com/SEREPA-Core/serepa-site
 
 features:
   - title: Cache-Line ASCON-128a Crypto
@@ -37,12 +40,5 @@ features:
   <img src="/images/SEREPA_MIC_ARCH.png" alt="SEREPA Microarchitecture" />
   <div class="serepa-diagram-caption">
     SEREPA Microarchitecture: CVA6 64-bit pipeline, non-speculative taint tracking, and ASCON-128a D-Cache security controller.
-  </div>
-</div>
-
-<div class="serepa-diagram-frame">
-  <img src="/images/SEREPA_CARD.jpeg" alt="SEREPA Architecture Card" />
-  <div class="serepa-diagram-caption">
-    SEREPA — Secure RISC-V Edge Processor Architecture.
   </div>
 </div>
