@@ -3,12 +3,18 @@ layout: home
 
 hero:
   name: "SEREPA"
-  text: "Secure RISC-V Execution via Cache-Line Authentication"
+  text: "Secure RISC-V Edge Processor Architecture"
   tagline: "Hardware-enforced confidentiality, integrity, and taint tracking built on 64-bit CVA6 with ASCON-128a."
+  image:
+    src: /images/serepa_processor_logo.jpeg
+    alt: SEREPA Processor Logo
   actions:
     - theme: brand
       text: Architecture Overview
       link: /architecture/overview
+    - theme: alt
+      text: ASCON-128a Generator
+      link: /tools/ascon-generator
     - theme: alt
       text: ISA & Trackers
       link: /architecture/isa-and-trackers
@@ -26,3 +32,17 @@ features:
   - title: Deterministic Security Traps
     details: Synchronous M-mode traps for sensitive GPR/FPR leaks (mcause 24), unauthorized sensitive cache access (mcause 25), and ASCON tag/bounds failures (mcause 26), plus trap-boundary register scrubbing.
 ---
+
+<div class="serepa-diagram-frame">
+  <img src="/serepa-site/images/SEREPA_MIC_ARCH.png" alt="SEREPA Microarchitecture" />
+  <div class="serepa-diagram-caption">
+    SEREPA Microarchitecture: CVA6 64-bit pipeline, non-speculative taint tracking, and ASCON-128a D-Cache security controller.
+  </div>
+</div>
+
+<div class="serepa-diagram-frame">
+  <img src="/serepa-site/images/SEREPA_CARD.jpeg" alt="SEREPA Architecture Card" />
+  <div class="serepa-diagram-caption">
+    SEREPA — Secure RISC-V Edge Processor Architecture.
+  </div>
+</div>

@@ -21,3 +21,12 @@
 | **Security Controller** | `serepa_d_security_controller` | `core/cache_subsystem/serepa_d_security_controller.sv` | Intercepts AXI misses/evictions, bounds-checks CT window, drives ASCON |
 | **Cacheline Tracker** | `secure_cachelines` | `core/cache_subsystem/secure_cachelines.sv` | Tracks `valid`, `sensitive`, `dirty` per `(set, way)` in 32 KB D$ |
 | **Register Tracker** | `secure_gprs` | `core/secure_gprs.sv` | Non-speculative `gpr_sens_q[31:1]` and `fpr_sens_q[31:0]` tracking |
+
+## Microarchitecture Block Diagram
+
+<div class="serepa-diagram-frame">
+  <img src="/serepa-site/images/SEREPA_MIC_ARCH.png" alt="SEREPA Microarchitecture Block Diagram" />
+  <div class="serepa-diagram-caption">
+    SEREPA Microarchitecture: TCB placement across CVA6 pipeline, GPR/FPR/Cacheline trackers, Key Manager/RoT, and ASCON-128a controller.
+  </div>
+</div>
