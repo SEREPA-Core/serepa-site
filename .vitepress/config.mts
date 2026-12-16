@@ -52,9 +52,6 @@ export default defineConfig({
         ]
       }
     ],
-    socialLinks: [
-      { icon: 'github', link: 'https://github.com/SEREPA-Core/SEREPA' }
-    ],
     search: {
       provider: 'local'
     },
