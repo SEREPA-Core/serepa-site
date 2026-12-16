@@ -7,6 +7,7 @@
 -->
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
+import { SEREPA_57_SCENARIOS } from '../data/serepa57Scenarios'
 
 type OpType =
   | 'lencd' | 'lencwu' | 'add' | 'addi' | 'xor_self' | 'sub_self'
@@ -615,7 +616,8 @@ const customRd = ref(10)
 const customRs1 = ref(8)
 const customRs2 = ref(10)
 
-const activeScenario = computed(() => SCENARIOS.find((s) => s.id === selectedId.value) ?? SCENARIOS[0])
+const ALL_SCENARIOS = [...SCENARIOS, ...(SEREPA_57_SCENARIOS as Scenario[])]
+const activeScenario = computed(() => ALL_SCENARIOS.find((s) => s.id === selectedId.value) ?? ALL_SCENARIOS[0])
 
 function stopAuto() {
   if (autoTimer.value !== null) {
@@ -787,11 +789,18 @@ function runCustom() {
     <div class="sim-main">
       <div class="sim-top-bar">
         <div class="sim-select-wrap">
-          <label for="scen-select">Scenario (20 Built-in Cases):</label>
+          <label for="scen-select">Scenario (20 Curated + 57 SEREPA Suite Tests):</label>
           <select id="scen-select" v-model="selectedId" @change="selectScenario">
-            <option v-for="s in SCENARIOS" :key="s.id" :value="s.id">
-              [{{ s.category }}] {{ s.title }}
-            </option>
+            <optgroup label="Curated 20-24 Step Scenarios (20)">
+              <option v-for="s in SCENARIOS" :key="s.id" :value="s.id">
+                [{{ s.category }}] {{ s.title }}
+              </option>
+            </optgroup>
+            <optgroup label="SEREPA 57-Test Verification Suite (57)">
+              <option v-for="s in SEREPA_57_SCENARIOS" :key="s.id" :value="s.id">
+                [{{ s.category }}] {{ s.title }}
+              </option>
+            </optgroup>
           </select>
         </div>
         <div class="sim-controls">
@@ -913,10 +922,17 @@ function runCustom() {
 <style scoped>
 .sim-layout {
   display: grid;
-  grid-template-columns: 1fr 330px;
+  grid-template-columns: minmax(0, 1fr) 390px;
   gap: 1rem;
   margin: 1.25rem 0;
   align-items: start;
+  width: 100%;
+}
+.sim-sidebar {
+  max-height: 82vh;
+  overflow-y: auto;
+  position: sticky;
+  top: 76px;
 }
 @media (max-width: 1100px) {
   .sim-layout { grid-template-columns: 1fr; }
