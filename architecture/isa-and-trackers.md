@@ -9,6 +9,10 @@ SEREPA adds cache-aware encrypted load and store instructions decoded in `core/d
 | **Encrypted Loads** | `lencb`, `lench`, `lencw`, `lencd`, `lencbu`, `lenchu`, `lencwu` | `0x0b` (`Custom-0`) | `000`..`110` | Reads D$ on hit (0 crypto); on miss, fetches ciphertext + 32B metadata, runs ASCON-128a decrypt+auth, fills D$ as `Sensitive=1`, and marks `rd` sensitive. |
 | **Encrypted Stores** | `sencb`, `sench`, `sencw`, `sencd` | `0x5b` (`Custom-2`) | `000`..`011` | Updates D$ on hit and marks line `Sensitive=1, Dirty=1`; on cold write miss, authenticates & decrypts target 64B line via ASCON before merging store. |
 
+### Interactive `LENC*` / `SENC*` Encoder & Decoder
+
+<SerepaInstructionCodec />
+
 ## Register Sensitivity Tracker (`core/secure_gprs.sv`)
 
 Instantiated in `core/commit_stage.sv`, `secure_gprs` maintains non-speculative taint bits:
