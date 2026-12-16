@@ -397,6 +397,43 @@ async function copyVal(key: string, text: string) {
         </ul>
       </div>
     </template>
+    <div class="codec-fmt-section">
+      <div class="codec-fmt-title">SEREPA Custom Instruction Formats (Click any row to load)</div>
+      <div class="codec-fmt-ruler">
+        <span style="flex:7">31····25</span>
+        <span style="flex:5">24··20</span>
+        <span style="flex:5">19··15</span>
+        <span style="flex:3">14·12</span>
+        <span style="flex:5">11···7</span>
+        <span style="flex:7">6····0</span>
+        <span class="fmt-type-col">Instr</span>
+      </div>
+      <div
+        v-for="d in SEREPA_INSTRS"
+        :key="'fmt-' + d.mnemonic"
+        class="codec-fmt-row"
+        :class="{ active: activeTab === 'encode' && encMnemonic === d.mnemonic }"
+        @click="encMnemonic = d.mnemonic; activeTab = 'encode'"
+      >
+        <template v-if="d.type === 'I'">
+          <span class="fmt-box imm" style="flex:12">imm[11:0]</span>
+          <span class="fmt-box rs1" style="flex:5">rs1</span>
+          <span class="fmt-box f3" style="flex:3">{{ toBin(d.funct3, 3) }}</span>
+          <span class="fmt-box rd" style="flex:5">rd</span>
+          <span class="fmt-box op" style="flex:7">0001011</span>
+          <span class="fmt-type-col"><strong>{{ d.mnemonic }}</strong> (I)</span>
+        </template>
+        <template v-else>
+          <span class="fmt-box imm" style="flex:7">imm[11:5]</span>
+          <span class="fmt-box rs2" style="flex:5">rs2</span>
+          <span class="fmt-box rs1" style="flex:5">rs1</span>
+          <span class="fmt-box f3" style="flex:3">{{ toBin(d.funct3, 3) }}</span>
+          <span class="fmt-box imm" style="flex:5">imm[4:0]</span>
+          <span class="fmt-box op-s" style="flex:7">1011011</span>
+          <span class="fmt-type-col"><strong>{{ d.mnemonic }}</strong> (S)</span>
+        </template>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -600,5 +637,60 @@ async function copyVal(key: string, text: string) {
   border: 1px solid rgba(245, 158, 11, 0.55);
   color: #fde68a;
   font-size: 0.9rem;
+}
+
+.codec-fmt-section {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.codec-fmt-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-bottom: 0.5rem;
+}
+.codec-fmt-ruler, .codec-fmt-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.75rem;
+}
+.codec-fmt-ruler {
+  color: #94a3b8;
+  text-align: center;
+  margin-bottom: 0.25rem;
+}
+.codec-fmt-row {
+  margin-bottom: 3px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.codec-fmt-row:hover .fmt-box {
+  border-color: #ef232a;
+}
+.codec-fmt-row.active .fmt-box {
+  background: rgba(239, 35, 42, 0.2);
+  border-color: #ef232a;
+}
+.fmt-box {
+  padding: 0.24rem 0.2rem;
+  text-align: center;
+  background: #0b0d10;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.fmt-box.f3 { color: #fca5a5; font-weight: 700; }
+.fmt-box.op { color: #6ee7b7; }
+.fmt-box.op-s { color: #93c5fd; }
+.fmt-type-col {
+  width: 115px;
+  flex-shrink: 0;
+  padding-left: 0.55rem;
+  color: #cbd5e1;
+  font-size: 0.78rem;
 }
 </style>
