@@ -37,7 +37,7 @@ features:
 ---
 
 <div class="serepa-diagram-frame">
-  <img src="/images/SEREPA_MIC_ARCH.png" alt="SEREPA Microarchitecture" />
+  <img src="/images/SEREPA_MIC_ARCH.gif" alt="SEREPA Microarchitecture" />
   <div class="serepa-diagram-caption">
     SEREPA Microarchitecture: CVA6 64-bit pipeline, non-speculative taint tracking, and ASCON-128a D-Cache security controller.
   </div>
