@@ -244,6 +244,8 @@ tagInput.value = initEnc.tagHex
 
 const isHex = (s: string) => /^[0-9a-f]*$/.test(s)
 
+type FieldKind = 'key' | 'nonce' | 'ad' | 'pt' | 'ct' | 'tag'
+
 const commonValidation = computed(() => {
   const k = cleanHex(keyInput.value)
   const n = cleanHex(nonceInput.value)
@@ -251,18 +253,20 @@ const commonValidation = computed(() => {
   const expectedAdChars = Math.max(0, Number(adSizeBytes.value) || 0) * 2
 
   if (!isHex(k) || k.length !== 32) {
-    return { ok: false, error: `Key must be exactly 128 bits (32 hex chars). Currently ${k.length}.` }
+    return { ok: false as const, field: 'key' as FieldKind, targetChars: 32, error: `Key must be exactly 128 bits (32 hex chars). Currently ${k.length}.` }
   }
   if (!isHex(n) || n.length !== 32) {
-    return { ok: false, error: `Nonce must be exactly 128 bits (32 hex chars). Currently ${n.length}.` }
+    return { ok: false as const, field: 'nonce' as FieldKind, targetChars: 32, error: `Nonce must be exactly 128 bits (32 hex chars). Currently ${n.length}.` }
   }
   if (!isHex(ad) || ad.length !== expectedAdChars) {
     return {
-      ok: false,
+      ok: false as const,
+      field: 'ad' as FieldKind,
+      targetChars: expectedAdChars,
       error: `Associated Data must match configured size (${adSizeBytes.value} bytes = ${expectedAdChars} hex chars). Currently ${ad.length}.`
     }
   }
-  return { ok: true, k, n, ad }
+  return { ok: true as const, k, n, ad }
 })
 
 const encValidation = computed(() => {
@@ -271,7 +275,9 @@ const encValidation = computed(() => {
   const expectedPtChars = Math.max(0, Number(ptSizeBytes.value) || 0) * 2
   if (!isHex(pt) || pt.length !== expectedPtChars) {
     return {
-      ok: false,
+      ok: false as const,
+      field: 'pt' as FieldKind,
+      targetChars: expectedPtChars,
       error: `Plaintext must match configured size (${ptSizeBytes.value} bytes = ${expectedPtChars} hex chars). Currently ${pt.length}.`
     }
   }
@@ -285,18 +291,46 @@ const decValidation = computed(() => {
   const expectedCtChars = Math.max(0, Number(ctSizeBytes.value) || 0) * 2
   if (!isHex(ct) || ct.length !== expectedCtChars) {
     return {
-      ok: false,
+      ok: false as const,
+      field: 'ct' as FieldKind,
+      targetChars: expectedCtChars,
       error: `Ciphertext must match configured size (${ctSizeBytes.value} bytes = ${expectedCtChars} hex chars). Currently ${ct.length}.`
     }
   }
   if (!isHex(tag) || tag.length !== 32) {
     return {
-      ok: false,
+      ok: false as const,
+      field: 'tag' as FieldKind,
+      targetChars: 32,
       error: `Expected Tag must be exactly 128 bits (32 hex chars). Currently ${tag.length}.`
     }
   }
   return { ...commonValidation.value, ct, tag }
 })
+
+function fixFieldLength(field: FieldKind, targetChars: number, mode: 'zero' | 'random') {
+  const refMap = {
+    key: keyInput,
+    nonce: nonceInput,
+    ad: adInput,
+    pt: ptInput,
+    ct: ctInput,
+    tag: tagInput
+  }
+  const targetRef = refMap[field]
+  let cur = cleanHex(targetRef.value).replace(/[^0-9a-f]/g, '')
+  if (cur.length >= targetChars) {
+    targetRef.value = cur.slice(0, targetChars)
+    return
+  }
+  const missing = targetChars - cur.length
+  if (mode === 'zero') {
+    targetRef.value = cur + '0'.repeat(missing)
+  } else {
+    const extra = randomHex(Math.ceil(missing / 2)).slice(0, missing)
+    targetRef.value = cur + extra
+  }
+}
 
 const serepaWarnings = computed(() => {
   const warnings: string[] = []
@@ -601,7 +635,15 @@ async function copyText(label: string, text: string) {
 
     <template v-if="activeTab === 'encrypt'">
       <div v-if="!encValidation.ok" class="ascon-error">
-        {{ encValidation.error }}
+        <span>{{ encValidation.error }}</span>
+        <div class="ascon-error-actions">
+          <button type="button" class="ascon-fix-btn" @click="fixFieldLength(encValidation.field, encValidation.targetChars, 'zero')">
+            Pad with Zeros
+          </button>
+          <button type="button" class="ascon-fix-btn" @click="fixFieldLength(encValidation.field, encValidation.targetChars, 'random')">
+            Fill Remainder Randomly
+          </button>
+        </div>
       </div>
 
       <div v-else-if="encResult" class="ascon-outputs">
@@ -644,7 +686,15 @@ async function copyText(label: string, text: string) {
 
     <template v-else>
       <div v-if="!decValidation.ok" class="ascon-error">
-        {{ decValidation.error }}
+        <span>{{ decValidation.error }}</span>
+        <div class="ascon-error-actions">
+          <button type="button" class="ascon-fix-btn" @click="fixFieldLength(decValidation.field, decValidation.targetChars, 'zero')">
+            Pad with Zeros
+          </button>
+          <button type="button" class="ascon-fix-btn" @click="fixFieldLength(decValidation.field, decValidation.targetChars, 'random')">
+            Fill Remainder Randomly
+          </button>
+        </div>
       </div>
 
       <div v-else-if="decResult" class="ascon-outputs">
@@ -828,12 +878,39 @@ async function copyText(label: string, text: string) {
 }
 
 .ascon-error {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.65rem;
   padding: 0.75rem 1rem;
   border-radius: 8px;
   background: rgba(239, 35, 42, 0.16);
   border: 1px solid #ef232a;
   color: #fecaca;
   font-size: 0.9rem;
+}
+
+.ascon-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.ascon-fix-btn {
+  padding: 0.32rem 0.72rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(239, 35, 42, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  transition: background 0.15s ease;
+}
+
+.ascon-fix-btn:hover {
+  background: #ef232a;
 }
 
 .ascon-auth-banner {
