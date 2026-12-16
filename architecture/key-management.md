@@ -1,3 +1,11 @@
+<!--
+  Project: SEREPA
+  File: architecture/key-management.md
+  Component / Stage: Documentation
+  Description: Documents RoT, Key Manager, Key Storage, and 128-bit PRNG nonce generator.
+  Author: Mohammad Ismael
+-->
+
 # Root of Trust & Key Management
 
 Per `SEREPA_HOST_2026` Sec. IV-A, SEREPA isolates key provisioning inside three dedicated hardware modules with **zero software, CSR, AXI, or JTAG readback paths**:

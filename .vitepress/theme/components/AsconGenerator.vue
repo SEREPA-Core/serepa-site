@@ -1,3 +1,10 @@
+<!--
+  Project: SEREPA
+  File: .vitepress/theme/components/AsconGenerator.vue
+  Component / Stage: Web Component
+  Description: Interactive bit-exact ASCON-128a encryption/decryption and tag generator.
+  Author: Mohammad Ismael
+-->
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 

@@ -1,3 +1,11 @@
+<!--
+  Project: SEREPA
+  File: verification/regression.md
+  Component / Stage: Documentation
+  Description: Documents 57-test VCS/Verilator regression and WB_EVICT cacheline tracking.
+  Author: Mohammad Ismael
+-->
+
 # Verification & Cross-Simulator Equivalence
 
 The SEREPA RTL is verified across **57 self-checking assembly tests** (`verif/tests/serepa_tests/`) covering:

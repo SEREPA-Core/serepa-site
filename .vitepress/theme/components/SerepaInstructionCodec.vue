@@ -1,3 +1,10 @@
+<!--
+  Project: SEREPA
+  File: .vitepress/theme/components/SerepaInstructionCodec.vue
+  Component / Stage: Web Component
+  Description: Interactive RV64 LENC*/SENC* encoder and decoder matching core/decoder.sv.
+  Author: Mohammad Ismael
+-->
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 

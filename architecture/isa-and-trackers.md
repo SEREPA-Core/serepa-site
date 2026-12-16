@@ -1,3 +1,11 @@
+<!--
+  Project: SEREPA
+  File: architecture/isa-and-trackers.md
+  Component / Stage: Documentation
+  Description: Documents LENC*/SENC* ISA extensions, 3-stage register protection, and interactive codec.
+  Author: Mohammad Ismael
+-->
+
 # ISA Extensions & Sensitivity Trackers
 
 ## Custom RISC-V Instructions

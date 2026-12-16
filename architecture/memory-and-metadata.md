@@ -1,3 +1,11 @@
+<!--
+  Project: SEREPA
+  File: architecture/memory-and-metadata.md
+  Component / Stage: Documentation
+  Description: Documents memory map, metadata addressing, and dual-FSM ASCON-128a architecture.
+  Author: Mohammad Ismael
+-->
+
 # Memory Map & ASCON Metadata Lifecycle
 
 ## Linker Memory Map (`config/gen_from_riscv_config/linker/serepa.ld`)
