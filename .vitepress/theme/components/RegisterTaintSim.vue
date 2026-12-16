@@ -10,10 +10,13 @@ import { computed, onUnmounted, ref } from 'vue'
 import { SEREPA_57_SCENARIOS } from '../data/serepa57Scenarios'
 
 type OpType =
-  | 'lencd' | 'lencwu' | 'add' | 'addi' | 'xor_self' | 'sub_self'
-  | 'lw' | 'lui' | 'jal' | 'csrrw'
-  | 'fmv_w_x' | 'fadd_s' | 'fmv_x_w' | 'fld'
-  | 'sw' | 'sd' | 'fsw' | 'fsd' | 'sencw' | 'sencd'
+  | 'lencb' | 'lench' | 'lencw' | 'lencd' | 'lencbu' | 'lenchu' | 'lencwu'
+  | 'sencb' | 'sench' | 'sencw' | 'sencd'
+  | 'lb' | 'lh' | 'lw' | 'ld' | 'lbu' | 'lhu' | 'lwu' | 'flw' | 'fld'
+  | 'sb' | 'sh' | 'sw' | 'sd' | 'fsw' | 'fsd'
+  | 'la' | 'li' | 'lui' | 'auipc'
+  | 'add' | 'addi' | 'xor_self' | 'sub_self' | 'jal' | 'csrrw'
+  | 'fmv_w_x' | 'fadd_s' | 'fmv_x_w'
   | 'norm_ld_sens' | 'lenc_auth_fail'
   | 'ecall' | 'sret' | 'mret'
 
@@ -24,6 +27,7 @@ interface SimInstr {
   rd?: number
   rs1?: number
   rs2?: number
+  imm?: string
   isFpRd?: boolean
   isFpRs1?: boolean
   isFpRs2?: boolean
@@ -33,6 +37,9 @@ interface Scenario {
   id: string
   title: string
   category: string
+  summary?: string
+  initMem?: Record<string, number>
+  ctLines?: Record<string, boolean>
   steps: SimInstr[]
 }
 
@@ -611,9 +618,13 @@ const gprVals = ref<bigint[]>(Array(32).fill(0n))
 const fprVals = ref<bigint[]>(Array(32).fill(0n))
 const changedGprs = ref<boolean[]>(Array(32).fill(false))
 const changedFprs = ref<boolean[]>(Array(32).fill(false))
-const memMap = ref<Record<string, bigint>>({})
+const memWords = ref<Record<string, number>>({})
+const ctAuthMap = ref<Record<string, boolean>>({})
 
-function parseImm(asm: string): bigint {
+function parseImm(asm: string, explicitImm?: string): bigint {
+  if (explicitImm !== undefined && explicitImm !== '') {
+    try { return BigInt(explicitImm) } catch {}
+  }
   const clean = asm.split('#')[0].trim()
   const mOff = clean.match(/(-?(?:0x[0-9a-fA-F]+|\d+))\s*\(/)
   if (mOff) return BigInt(mOff[1])
@@ -621,6 +632,47 @@ function parseImm(asm: string): bigint {
   const last = parts[parts.length - 1]
   if (last && /^-?(0x[0-9a-fA-F]+|\d+)$/.test(last)) return BigInt(last)
   return 0n
+}
+
+function readMemBytes(addr: bigint, bytes: 1 | 2 | 4 | 8, signed: boolean, isLenc: boolean, rdHint: number, immHint: bigint): bigint {
+  const w0Addr = addr & ~3n
+  const w0Key = '0x' + w0Addr.toString(16)
+  const w1Key = '0x' + (w0Addr + 4n).toString(16)
+  const hasReal = memWords.value[w0Key] !== undefined
+  let val = 0n
+  if (hasReal) {
+    const w0 = BigInt(memWords.value[w0Key] >>> 0)
+    const w1 = BigInt((memWords.value[w1Key] ?? 0) >>> 0)
+    const shift = (addr & 3n) * 8n
+    const combined = ((w1 << 32n) | w0) >> shift
+    const mask = (1n << BigInt(bytes * 8)) - 1n
+    val = combined & mask
+  } else {
+    const fallback = isLenc
+      ? (0x53455245dead0000n | ((immHint & 0xffffn) + 0x100n + BigInt(rdHint)))
+      : (0x0000000012340000n + (immHint & 0xffffn))
+    const mask = (1n << BigInt(bytes * 8)) - 1n
+    val = fallback & mask
+  }
+  if (signed && bytes < 8) {
+    val = BigInt.asIntN(bytes * 8, val) & MASK64
+  }
+  return val & MASK64
+}
+
+function writeMemBytes(addr: bigint, bytes: 1 | 2 | 4 | 8, val: bigint) {
+  const w0Addr = addr & ~3n
+  const w0Key = '0x' + w0Addr.toString(16)
+  if (bytes === 8 && (addr & 3n) === 0n) {
+    memWords.value[w0Key] = Number(val & 0xffffffffn) >>> 0
+    memWords.value['0x' + (w0Addr + 4n).toString(16)] = Number((val >> 32n) & 0xffffffffn) >>> 0
+    return
+  }
+  const shift = (addr & 3n) * 8n
+  const mask = (1n << BigInt(bytes * 8)) - 1n
+  const cur0 = BigInt((memWords.value[w0Key] ?? 0) >>> 0)
+  const updated0 = (cur0 & ~(mask << shift)) | ((val & mask) << shift)
+  memWords.value[w0Key] = Number(updated0 & 0xffffffffn) >>> 0
 }
 const fmtHex = (v: bigint) => '0x' + (v & MASK64).toString(16).padStart(16, '0')
 const searchQuery = ref<string>('')
@@ -695,7 +747,8 @@ function resetSim() {
   fprVals.value = Array(32).fill(0n)
   changedGprs.value = Array(32).fill(false)
   changedFprs.value = Array(32).fill(false)
-  memMap.value = {}
+  memWords.value = { ...(activeScenario.value.initMem ?? {}) }
+  ctAuthMap.value = { ...(activeScenario.value.ctLines ?? {}) }
   stepIdx.value = 0
   trappedStep.value = null
   lastTrap.value = ''
@@ -739,33 +792,37 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   const r2s = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFpr[ins.rs2] : (ins.rs2 !== 0 && nextGpr[ins.rs2])) : false
   const srcSens = r1s || r2s
 
-  if (ins.op === 'norm_ld_sens') {
-    lastTrap.value = 'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)'
+  const raiseTrap = (cause: string, fsmMsg: string | null, evMsg: string, logMsg: string) => {
+    lastTrap.value = cause
     if (currentStepNum !== undefined) trappedStep.value = currentStepNum
     scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
     gprVals.value = nextGprVals; fprVals.value = nextFprVals
     markScrubChanges()
     gprSens.value = Array(32).fill(false)
     fprSens.value = Array(32).fill(false)
-    decFsm.value = 'DEC_IDLE (Blocked by secure_cachelines)'
+    if (fsmMsg) decFsm.value = fsmMsg
     smuInfo.value = { srcSens: false, rdSets: false, rdClears: false, readGateActive: true }
-    lastEvent.value = `TRAP mcause=25! ${ins.asm} attempted a standard load on a Sensitive D-Cache line. Result zeroed, trap raised, and registers scrubbed.`
-    pushLog(`[TRAP mcause=25] ${ins.asm} -> blocked by secure_cachelines`)
+    lastEvent.value = evMsg
+    pushLog(logMsg)
+  }
+
+  if (ins.op === 'norm_ld_sens') {
+    raiseTrap(
+      'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)',
+      'DEC_IDLE (Blocked by secure_cachelines)',
+      `TRAP mcause=25! ${ins.asm} attempted a standard load on a Sensitive D-Cache line. Result zeroed, trap raised, and registers scrubbed.`,
+      `[TRAP mcause=25] ${ins.asm} -> blocked by secure_cachelines`
+    )
     return
   }
 
   if (ins.op === 'lenc_auth_fail') {
-    lastTrap.value = 'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)'
-    if (currentStepNum !== undefined) trappedStep.value = currentStepNum
-    scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
-    gprVals.value = nextGprVals; fprVals.value = nextFprVals
-    markScrubChanges()
-    gprSens.value = Array(32).fill(false)
-    fprSens.value = Array(32).fill(false)
-    decFsm.value = 'DEC_GATHER_META -> DEC_PROCESS (TAG MISMATCH) -> mcause=26'
-    smuInfo.value = { srcSens: false, rdSets: false, rdClears: false, readGateActive: true }
-    lastEvent.value = `TRAP mcause=26! ${ins.asm} failed ASCON-128a tag check. Unauthenticated line discarded, rd NOT written, and registers scrubbed.`
-    pushLog(`[TRAP mcause=26] ${ins.asm} -> ASCON tag mismatch, line discarded`)
+    raiseTrap(
+      'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)',
+      'DEC_GATHER_META -> DEC_PROCESS (TAG MISMATCH) -> mcause=26',
+      `TRAP mcause=26! ${ins.asm} failed ASCON-128a tag check. Unauthenticated line discarded, rd NOT written, and registers scrubbed.`,
+      `[TRAP mcause=26] ${ins.asm} -> ASCON tag mismatch, line discarded`
+    )
     return
   }
 
@@ -782,67 +839,164 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
     return
   }
 
-  if (ins.op === 'sw' || ins.op === 'sd' || ins.op === 'fsw' || ins.op === 'fsd') {
+  const v1 = ins.rs1 !== undefined ? (ins.isFpRs1 ? nextFprVals[ins.rs1] : (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1])) : 0n
+  const v2 = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFprVals[ins.rs2] : (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2])) : 0n
+  const immVal = parseImm(ins.asm, ins.imm)
+  const effAddr = (v1 + immVal) & MASK64
+  const lineAddr = effAddr & ~63n
+  const lineKey = '0x' + lineAddr.toString(16)
+  const isSuiteWithCt = activeScenario.value.ctLines !== undefined
+
+  const allocCacheSlot = (sensitive: boolean, dirty: boolean) => {
+    let slot = cacheWays.value.find(w => w.valid && w.addr === lineKey)
+    if (!slot) {
+      slot = cacheWays.value.find(w => !w.valid)
+      if (!slot) {
+        slot = cacheWays.value[0]
+        if (slot.valid && slot.dirty && slot.sensitive) {
+          encFsm.value = `ENC_PROCESS -> WB_EVICT (${slot.addr} encrypted w/ PRNG Nonce + Tag)`
+        }
+      }
+      slot.valid = true
+      slot.addr = lineKey
+    }
+    slot.sensitive = sensitive
+    if (dirty) slot.dirty = true
+    return slot
+  }
+
+  // Standard stores
+  if (ins.op === 'sb' || ins.op === 'sh' || ins.op === 'sw' || ins.op === 'sd' || ins.op === 'fsw' || ins.op === 'fsd') {
     smuInfo.value = { srcSens, rdSets: false, rdClears: false, readGateActive: r2s }
     if (r2s) {
-      lastTrap.value = 'mcause = 24 (SEREPA_SEC_STORE_GPR_VIOLATION)'
-      if (currentStepNum !== undefined) trappedStep.value = currentStepNum
-      scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
-      gprVals.value = nextGprVals; fprVals.value = nextFprVals
-    markScrubChanges()
-      gprSens.value = Array(32).fill(false)
-      fprSens.value = Array(32).fill(false)
-      lastEvent.value = `TRAP! ${ins.asm} blocked at commit (rs2 is sensitive). Raised mcause=24 and scrubbed all sensitive registers.`
-      pushLog(`[TRAP mcause=24] ${ins.asm} -> store suppressed, registers scrubbed`)
+      raiseTrap(
+        'mcause = 24 (SEREPA_SEC_STORE_GPR_VIOLATION)',
+        null,
+        `TRAP! ${ins.asm} blocked at commit (rs2 is sensitive). Raised mcause=24 and scrubbed all sensitive registers.`,
+        `[TRAP mcause=24] ${ins.asm} -> store suppressed, registers scrubbed`
+      )
       return
     }
-    const baseVal = ins.rs1 !== undefined ? (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1]) : 0n
-    const effAddr = ((baseVal + parseImm(ins.asm)) & MASK64).toString(16)
-    const stVal = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFprVals[ins.rs2] : (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2])) : 0n
-    memMap.value[effAddr] = stVal
+    const existing = cacheWays.value.find(w => w.valid && w.addr === lineKey)
+    if ((existing && existing.sensitive) || (isSuiteWithCt && ctAuthMap.value[lineKey] !== undefined)) {
+      raiseTrap(
+        'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)',
+        'DEC_IDLE (Standard store blocked on Sensitive D-Cache line)',
+        `TRAP mcause=25! ${ins.asm} attempted a standard store to Sensitive line ${lineKey}. Store suppressed and registers scrubbed.`,
+        `[TRAP mcause=25] ${ins.asm} -> normal store to sensitive line blocked`
+      )
+      return
+    }
+    const stBytes: 1 | 2 | 4 | 8 = ins.op === 'sb' ? 1 : ins.op === 'sh' ? 2 : (ins.op === 'sd' || ins.op === 'fsd') ? 8 : 4
+    writeMemBytes(effAddr, stBytes, v2)
+    allocCacheSlot(false, true)
     changedGprs.value = nextChgG; changedFprs.value = nextChgF
-    lastEvent.value = `Committed ${ins.asm}: rs2 is non-sensitive; store permitted.`
+    lastEvent.value = `Committed ${ins.asm}: rs2 is non-sensitive; store of ${fmtHex(v2)} to ${'0x' + effAddr.toString(16)} permitted.`
     pushLog(`[COMMIT] ${ins.asm} -> store allowed`)
     return
   }
 
-  if (ins.op === 'sencw' || ins.op === 'sencd') {
-    const baseVal = ins.rs1 !== undefined ? (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1]) : 0n
-    const effAddr = ((baseVal + parseImm(ins.asm)) & MASK64).toString(16)
-    const stVal = ins.rs2 !== undefined ? (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2]) : 0n
-    memMap.value[effAddr] = stVal
-    const w0 = cacheWays.value[0]
-    w0.valid = true; if (w0.addr === '—') w0.addr = '0x80080000'; w0.sensitive = true; w0.dirty = true
+  // Encrypted stores (SENC*)
+  if (ins.op === 'sencb' || ins.op === 'sench' || ins.op === 'sencw' || ins.op === 'sencd') {
+    if (isSuiteWithCt && (effAddr < 0x80080000n || effAddr >= 0x80100000n)) {
+      raiseTrap(
+        'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)',
+        'DEC_IDLE (Address outside .ciphertext_space)',
+        `TRAP mcause=25! ${ins.asm} targeted ${'0x' + effAddr.toString(16)} outside .ciphertext_space.`,
+        `[TRAP mcause=25] ${ins.asm} -> out-of-bounds encrypted store`
+      )
+      return
+    }
+    const existing = cacheWays.value.find(w => w.valid && w.addr === lineKey)
+    if (!existing && isSuiteWithCt && ctAuthMap.value[lineKey] === false) {
+      raiseTrap(
+        'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)',
+        'DEC_GATHER_META -> DEC_PROCESS (TAG MISMATCH) -> mcause=26',
+        `TRAP mcause=26! ${ins.asm} cold miss on ${lineKey} failed ASCON-128a tag check. Line discarded and registers scrubbed.`,
+        `[TRAP mcause=26] ${ins.asm} -> cold senc* miss auth failure`
+      )
+      return
+    }
+    const stBytes: 1 | 2 | 4 | 8 = ins.op === 'sencb' ? 1 : ins.op === 'sench' ? 2 : ins.op === 'sencw' ? 4 : 8
+    writeMemBytes(effAddr, stBytes, v2)
+    ctAuthMap.value[lineKey] = true
+    allocCacheSlot(true, true)
     encFsm.value = 'ENC_IDLE (D$ Dirty=1, Sensitive=1 — Encrypted on Evict)'
     smuInfo.value = { srcSens, rdSets: false, rdClears: false, readGateActive: false }
-    lastEvent.value = `Committed ${ins.asm}: encrypted store permitted; D$ line marked Sensitive=1, Dirty=1.`
+    changedGprs.value = nextChgG; changedFprs.value = nextChgF
+    lastEvent.value = `Committed ${ins.asm}: encrypted store of ${fmtHex(v2)} to ${'0x' + effAddr.toString(16)}; D$ line ${lineKey} Sensitive=1, Dirty=1.`
     pushLog(`[COMMIT] ${ins.asm} -> encrypted store allowed`)
     return
   }
 
+  // Standard loads hitting a sensitive line -> mcause=25
+  const isStdLoad = ['lb', 'lh', 'lw', 'ld', 'lbu', 'lhu', 'lwu', 'flw', 'fld'].includes(ins.op)
+  if (isStdLoad) {
+    const existing = cacheWays.value.find(w => w.valid && w.addr === lineKey)
+    if ((existing && existing.sensitive) || (isSuiteWithCt && ctAuthMap.value[lineKey] !== undefined)) {
+      raiseTrap(
+        'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)',
+        'DEC_IDLE (Blocked by secure_cachelines)',
+        `TRAP mcause=25! ${ins.asm} attempted a standard load on Sensitive line ${lineKey}. Result zeroed and registers scrubbed.`,
+        `[TRAP mcause=25] ${ins.asm} -> blocked by secure_cachelines`
+      )
+      return
+    }
+  }
+
+  // Encrypted loads (LENC*)
+  const isLenc = ['lencb', 'lench', 'lencw', 'lencd', 'lencbu', 'lenchu', 'lencwu'].includes(ins.op)
+  if (isLenc) {
+    if (isSuiteWithCt && (effAddr < 0x80080000n || effAddr >= 0x80100000n)) {
+      raiseTrap(
+        'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)',
+        'DEC_IDLE (Address outside .ciphertext_space)',
+        `TRAP mcause=25! ${ins.asm} targeted ${'0x' + effAddr.toString(16)} outside .ciphertext_space.`,
+        `[TRAP mcause=25] ${ins.asm} -> out-of-bounds encrypted load`
+      )
+      return
+    }
+    const existing = cacheWays.value.find(w => w.valid && w.addr === lineKey)
+    if (!existing && isSuiteWithCt && ctAuthMap.value[lineKey] === false) {
+      raiseTrap(
+        'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)',
+        'DEC_GATHER_META -> DEC_PROCESS (TAG MISMATCH) -> mcause=26',
+        `TRAP mcause=26! ${ins.asm} on ${lineKey} failed ASCON-128a tag check. Unauthenticated line discarded, rd NOT written, and registers scrubbed.`,
+        `[TRAP mcause=26] ${ins.asm} -> ASCON tag mismatch, line discarded`
+      )
+      return
+    }
+    if (!existing) {
+      decFsm.value = `DEC_GATHER_META -> DEC_PROCESS -> FILL_CACHE_LINE (${lineKey}, Sensitive=1)`
+    } else {
+      decFsm.value = `DEC_IDLE (D$ Hit on ${lineKey}, Sensitive=1)`
+    }
+    allocCacheSlot(true, false)
+  }
+
   let sets = false
   let clears = false
-  if (ins.op === 'lencd' || ins.op === 'lencwu') {
-    const slot = cacheWays.value.find(w => !w.valid) || cacheWays.value[0]
-    slot.valid = true; slot.addr = slot.way === 0 ? '0x80080000' : (slot.way === 1 ? '0x80080040' : '0x80080080'); slot.sensitive = true
-    decFsm.value = 'DEC_GATHER_META -> DEC_PROCESS -> FILL_CACHE_LINE (Sensitive=1)'
+  if (isLenc) {
     sets = true
   } else if (ins.op === 'add' || ins.op === 'addi' || ins.op === 'fmv_w_x' || ins.op === 'fadd_s' || ins.op === 'fmv_x_w') {
     sets = srcSens
     clears = !srcSens
-  } else if (ins.op === 'xor_self' || ins.op === 'sub_self' || ins.op === 'lw' || ins.op === 'lui' || ins.op === 'jal' || ins.op === 'csrrw' || ins.op === 'fld') {
+  } else {
     clears = true
   }
 
   const rd = ins.rd ?? 0
-  const v1 = ins.rs1 !== undefined ? (ins.isFpRs1 ? nextFprVals[ins.rs1] : (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1])) : 0n
-  const v2 = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFprVals[ins.rs2] : (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2])) : 0n
   const mnem = ins.asm.trim().split(/\s+/)[0].toLowerCase()
-  const immVal = parseImm(ins.asm)
-  const effKey = ((v1 + immVal) & MASK64).toString(16)
   let newVal = 0n
-  if (ins.op === 'lencd' || ins.op === 'lencwu') {
-    newVal = memMap.value[effKey] !== undefined ? memMap.value[effKey] : (0x5345524500000000n | ((immVal & 0xffffn) + 0x100n + BigInt(rd)))
+
+  if (isLenc) {
+    const bytes: 1 | 2 | 4 | 8 = (ins.op === 'lencb' || ins.op === 'lencbu') ? 1 : (ins.op === 'lench' || ins.op === 'lenchu') ? 2 : ins.op === 'lencd' ? 8 : 4
+    const signed = ins.op === 'lencb' || ins.op === 'lench' || ins.op === 'lencw'
+    newVal = readMemBytes(effAddr, bytes, signed, true, rd, immVal)
+  } else if (isStdLoad) {
+    const bytes: 1 | 2 | 4 | 8 = (ins.op === 'lb' || ins.op === 'lbu') ? 1 : (ins.op === 'lh' || ins.op === 'lhu') ? 2 : (ins.op === 'ld' || ins.op === 'fld') ? 8 : 4
+    const signed = ins.op === 'lb' || ins.op === 'lh' || ins.op === 'lw'
+    newVal = readMemBytes(effAddr, bytes, signed, false, rd, immVal)
   } else if (ins.op === 'add' || ins.op === 'fadd_s') {
     if (mnem === 'sub' || mnem === 'subw') newVal = (v1 - v2) & MASK64
     else if (mnem === 'xor') newVal = (v1 ^ v2) & MASK64
@@ -865,9 +1019,9 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   } else if (ins.op === 'xor_self' || ins.op === 'sub_self') {
     newVal = 0n
   } else if (ins.op === 'lui') {
-    newVal = mnem === 'lui' ? ((immVal << 12n) & MASK64) : (immVal & MASK64)
-  } else if (ins.op === 'lw' || ins.op === 'fld') {
-    newVal = memMap.value[effKey] !== undefined ? memMap.value[effKey] : (0x0000000012340000n + (immVal & 0xffffn))
+    newVal = ((immVal << 12n) & MASK64)
+  } else if (ins.op === 'la' || ins.op === 'li' || ins.op === 'auipc') {
+    newVal = (immVal & MASK64)
   } else if (ins.op === 'jal') {
     newVal = 0x0000000080000104n
   } else if (ins.op === 'csrrw') {
@@ -879,14 +1033,14 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
     nextFprVals[rd] = newVal
     nextChgF[rd] = true
     smuInfo.value = { srcSens, rdSets: sets, rdClears: clears, readGateActive: false }
-    lastEvent.value = `Committed ${ins.asm}: f${rd} sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
+    lastEvent.value = `Committed ${ins.asm}: f${rd} = ${fmtHex(newVal)}, sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
     pushLog(`[COMMIT] ${ins.asm} -> f${rd}=${sets ? 'SENS' : '0'}`)
   } else if (rd !== 0) {
     nextGpr[rd] = sets
     nextGprVals[rd] = newVal
     nextChgG[rd] = true
     smuInfo.value = { srcSens, rdSets: sets, rdClears: clears, readGateActive: false }
-    lastEvent.value = `Committed ${ins.asm}: x${rd} (${ABI[rd]}) sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
+    lastEvent.value = `Committed ${ins.asm}: x${rd} (${ABI[rd]}) = ${fmtHex(newVal)}, sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
     pushLog(`[COMMIT] ${ins.asm} -> x${rd}(${ABI[rd]})=${sets ? 'SENS' : '0'}`)
   } else {
     smuInfo.value = { srcSens, rdSets: false, rdClears: false, readGateActive: false }
@@ -901,7 +1055,6 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   changedGprs.value = nextChgG
   changedFprs.value = nextChgF
 }
-
 function scrollToStep(idx: number) {
   requestAnimationFrame(() => {
     const el = sidebarEl.value?.querySelector(`[data-step="${idx}"]`) as HTMLElement | null
@@ -944,7 +1097,7 @@ function runCustom() {
   const rd = customRd.value
   const r1 = customRs1.value
   const r2 = customRs2.value
-  const map: Record<OpType, SimInstr> = {
+  const map: Partial<Record<OpType, SimInstr>> = {
     lencd:    { asm: `lencd ${ABI[rd]}, 0(${ABI[r1]})`, comment: '', op, rd, rs1: r1 },
     lencwu:   { asm: `lencwu ${ABI[rd]}, 0(${ABI[r1]})`, comment: '', op, rd, rs1: r1 },
     add:      { asm: `add ${ABI[rd]}, ${ABI[r1]}, ${ABI[r2]}`, comment: '', op, rd, rs1: r1, rs2: r2 },
@@ -969,7 +1122,7 @@ function runCustom() {
     sret:     { asm: 'sret', comment: '', op },
     mret:     { asm: 'mret', comment: '', op }
   }
-  executeInstr(map[op])
+  if (map[op]) executeInstr(map[op]!)
 }
 </script>
 
@@ -1009,6 +1162,11 @@ function runCustom() {
           </button>
           <button type="button" class="sim-btn" @click="resetSim">Reset</button>
         </div>
+      </div>
+
+      <div class="scen-summary-banner">
+        <span class="scen-badge">{{ activeScenario.category }}</span>
+        <span class="scen-summary-text">{{ activeScenario.summary || activeScenario.title }}</span>
       </div>
 
       <div class="sim-custom">
@@ -1423,4 +1581,31 @@ function runCustom() {
 .reg-top { display: flex; justify-content: space-between; align-items: center; }
 .reg-val { font-size: 0.67rem; color: #cbd5e1; opacity: 0.9; }
 .reg-cell.changed { border-color: #f59e0b !important; box-shadow: 0 0 10px rgba(245, 158, 11, 0.55); }
+.scen-summary-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.14), rgba(15, 23, 42, 0.45));
+  font-size: 0.84rem;
+}
+.scen-badge {
+  flex-shrink: 0;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #38bdf8;
+  font-weight: 700;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.scen-summary-text {
+  color: var(--vp-c-text-1);
+  line-height: 1.4;
+}
 </style>
