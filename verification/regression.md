@@ -22,3 +22,8 @@ The SEREPA RTL is verified across **57 self-checking assembly tests** (`verif/te
 ./zetraa_run.sh vcs verif/tests/serepa_tests/group_a_baseline/rot_key_derivation.S
 ./zetraa_run.sh verilator verif/tests/serepa_tests/group_a_baseline/rot_key_derivation.S
 ```
+
+## Write-Back Eviction & Cacheline Tracking (`WB_EVICT`)
+
+- **Eviction Encryption Enforcement:** Whenever HPDCache evicts a victim cache line marked `sensitive == 1` and `dirty == 1`—whether triggered by a `SENC*` store or by a **normal load/store** capacity conflict—`serepa_d_security_controller` intercepts the AXI write-back, latches a fresh 128-bit nonce from `prng_top`, encrypts the 64-byte plaintext line with **ASCON-128a**, and writes both the ciphertext and `{tag, nonce}` metadata to off-chip memory.
+- **Cycle-Accurate Eviction Logging (`*.cl_tracker.log`):** On `wb_done_i`, `secure_cachelines` latches the evicted line's `Set`, `Way`, `Address`, `Dirty`, and `Sensitive` state prior to slot invalidation and emits an explicit `[EVICTED]` record alongside the active `cache:` table snapshot on `WB_EVICT` events.

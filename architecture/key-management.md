@@ -26,4 +26,5 @@ Per `SEREPA_HOST_2026` Sec. IV-A, SEREPA isolates key provisioning inside three 
    - Volatile flip-flop bank (`enc_key_q[127:0]`, `dec_key_q[127:0]`) cleared on `!rst_ni`, writable only once when `key_we_i && !key_locked_i`, and wired exclusively to `u_ascon_core`.
 
 ## 128-Bit Nonce Generator (`core/prng/prng.sv`)
-- Resets `counter_q <= 128'd1` on `!rst_n` and increments `counter_q <= counter_q + 128'd1` on every clock cycle, guaranteeing nonce uniqueness across all dirty sensitive evictions under the same session key.
+- Initialized on `!rst_n` with the 128-bit hardware seed `128'hdb2814d85b3e51605763379dae9f3128` and increments `counter_q <= counter_q + 128'd1` on every clock cycle.
+- Naturally wraps around across the full $2^{128}$ counter space on overflow, guaranteeing strict nonce uniqueness across all dirty sensitive cache-line evictions under the same session key.
