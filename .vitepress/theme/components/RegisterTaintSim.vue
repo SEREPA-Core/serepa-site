@@ -604,8 +604,12 @@ const cacheWays = ref<CacheMiniSlot[]>(makeMiniCache())
 const decFsm = ref('DEC_IDLE')
 const encFsm = ref('ENC_IDLE')
 const sidebarEl = ref<HTMLElement | null>(null)
+const MASK64 = 0xffffffffffffffffn
 const gprSens = ref<boolean[]>(Array(32).fill(false))
 const fprSens = ref<boolean[]>(Array(32).fill(false))
+const gprVals = ref<bigint[]>(Array(32).fill(0n))
+const fprVals = ref<bigint[]>(Array(32).fill(0n))
+const fmtHex = (v: bigint) => '0x' + (v & MASK64).toString(16).padStart(16, '0')
 const searchQuery = ref<string>('')
 const selectedId = ref<string>(SCENARIOS[0].id)
 const stepIdx = ref<number>(0)
@@ -674,6 +678,8 @@ function resetSim() {
   encFsm.value = 'ENC_IDLE'
   gprSens.value = Array(32).fill(false)
   fprSens.value = Array(32).fill(false)
+  gprVals.value = Array(32).fill(0n)
+  fprVals.value = Array(32).fill(0n)
   stepIdx.value = 0
   trappedStep.value = null
   lastTrap.value = ''
@@ -690,9 +696,20 @@ function pushLog(msg: string) {
   execLog.value = [msg, ...execLog.value.slice(0, 11)]
 }
 
+function scrubValues(nextGprVals: bigint[], nextFprVals: bigint[], gSens: boolean[], fSens: boolean[]) {
+  for (let i = 1; i < 32; i++) {
+    if (gSens[i]) nextGprVals[i] = 0n
+  }
+  for (let i = 0; i < 32; i++) {
+    if (fSens[i]) nextFprVals[i] = 0n
+  }
+}
+
 function executeInstr(ins: SimInstr, currentStepNum?: number) {
   const nextGpr = [...gprSens.value]
   const nextFpr = [...fprSens.value]
+  const nextGprVals = [...gprVals.value]
+  const nextFprVals = [...fprVals.value]
   lastTrap.value = ''
 
   const r1s = ins.rs1 !== undefined ? (ins.isFpRs1 ? nextFpr[ins.rs1] : (ins.rs1 !== 0 && nextGpr[ins.rs1])) : false
@@ -702,6 +719,8 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   if (ins.op === 'norm_ld_sens') {
     lastTrap.value = 'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)'
     if (currentStepNum !== undefined) trappedStep.value = currentStepNum
+    scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
+    gprVals.value = nextGprVals; fprVals.value = nextFprVals
     gprSens.value = Array(32).fill(false)
     fprSens.value = Array(32).fill(false)
     decFsm.value = 'DEC_IDLE (Blocked by secure_cachelines)'
@@ -714,6 +733,8 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   if (ins.op === 'lenc_auth_fail') {
     lastTrap.value = 'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)'
     if (currentStepNum !== undefined) trappedStep.value = currentStepNum
+    scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
+    gprVals.value = nextGprVals; fprVals.value = nextFprVals
     gprSens.value = Array(32).fill(false)
     fprSens.value = Array(32).fill(false)
     decFsm.value = 'DEC_GATHER_META -> DEC_PROCESS (TAG MISMATCH) -> mcause=26'
@@ -726,6 +747,8 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   if (ins.op === 'mret' || ins.op === 'sret' || ins.op === 'ecall') {
     const kind = ins.op === 'ecall' ? 'Trap entry (ecall)' : `${ins.op.toUpperCase()} return`
     smuInfo.value = { srcSens: false, rdSets: false, rdClears: false, readGateActive: true }
+    scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
+    gprVals.value = nextGprVals; fprVals.value = nextFprVals
     gprSens.value = Array(32).fill(false)
     fprSens.value = Array(32).fill(false)
     lastEvent.value = `${kind}: Issue AND-gate active; Commit cleared gpr_sens_q/fpr_sens_q and scrubbed sensitive physical registers.`
@@ -738,6 +761,8 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
     if (r2s) {
       lastTrap.value = 'mcause = 24 (SEREPA_SEC_STORE_GPR_VIOLATION)'
       if (currentStepNum !== undefined) trappedStep.value = currentStepNum
+      scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
+      gprVals.value = nextGprVals; fprVals.value = nextFprVals
       gprSens.value = Array(32).fill(false)
       fprSens.value = Array(32).fill(false)
       lastEvent.value = `TRAP! ${ins.asm} blocked at commit (rs2 is sensitive). Raised mcause=24 and scrubbed all sensitive registers.`
@@ -774,13 +799,28 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   }
 
   const rd = ins.rd ?? 0
+  const v1 = ins.rs1 !== undefined ? (ins.isFpRs1 ? nextFprVals[ins.rs1] : (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1])) : 0n
+  const v2 = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFprVals[ins.rs2] : (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2])) : 0n
+  let newVal = 0n
+  if (ins.op === 'lencd' || ins.op === 'lencwu') newVal = 0x5345524550410100n + BigInt(rd)
+  else if (ins.op === 'add' || ins.op === 'fadd_s') newVal = (v1 + v2) & MASK64
+  else if (ins.op === 'addi') newVal = (v1 + 16n) & MASK64
+  else if (ins.op === 'fmv_w_x' || ins.op === 'fmv_x_w') newVal = v1
+  else if (ins.op === 'xor_self' || ins.op === 'sub_self') newVal = 0n
+  else if (ins.op === 'lui') newVal = ins.asm.includes('80080') ? 0x80080000n : (ins.asm.includes('80140') ? 0x80140000n : 0x00010000n)
+  else if (ins.op === 'lw' || ins.op === 'fld') newVal = 0x0000000012345678n
+  else if (ins.op === 'jal') newVal = 0x0000000080000104n
+  else if (ins.op === 'csrrw') newVal = 0x0000000000000000n
+
   if (ins.isFpRd) {
     nextFpr[rd] = sets
+    nextFprVals[rd] = newVal
     smuInfo.value = { srcSens, rdSets: sets, rdClears: clears, readGateActive: false }
     lastEvent.value = `Committed ${ins.asm}: f${rd} sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
     pushLog(`[COMMIT] ${ins.asm} -> f${rd}=${sets ? 'SENS' : '0'}`)
   } else if (rd !== 0) {
     nextGpr[rd] = sets
+    nextGprVals[rd] = newVal
     smuInfo.value = { srcSens, rdSets: sets, rdClears: clears, readGateActive: false }
     lastEvent.value = `Committed ${ins.asm}: x${rd} (${ABI[rd]}) sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
     pushLog(`[COMMIT] ${ins.asm} -> x${rd}(${ABI[rd]})=${sets ? 'SENS' : '0'}`)
@@ -792,6 +832,8 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
 
   gprSens.value = nextGpr
   fprSens.value = nextFpr
+  gprVals.value = nextGprVals
+  fprVals.value = nextFprVals
 }
 
 function scrollToStep(idx: number) {
@@ -966,8 +1008,11 @@ function runCustom() {
           class="reg-cell"
           :class="{ sens: gprSens[r - 1], zero: r - 1 === 0 }"
         >
-          <span>x{{ r - 1 }} ({{ ABI[r - 1] }})</span>
-          <strong>{{ r - 1 === 0 ? '0' : (gprSens[r - 1] ? 'SENS' : '0') }}</strong>
+          <div class="reg-top">
+            <span>x{{ r - 1 }} ({{ ABI[r - 1] }})</span>
+            <strong>{{ r - 1 === 0 ? '0' : (gprSens[r - 1] ? 'SENS' : '0') }}</strong>
+          </div>
+          <div class="reg-val">{{ fmtHex(r - 1 === 0 ? 0n : gprVals[r - 1]) }}</div>
         </div>
       </div>
 
@@ -979,8 +1024,11 @@ function runCustom() {
           class="reg-cell"
           :class="{ sens: fprSens[r - 1] }"
         >
-          <span>f{{ r - 1 }}</span>
-          <strong>{{ fprSens[r - 1] ? 'SENS' : '0' }}</strong>
+          <div class="reg-top">
+            <span>f{{ r - 1 }}</span>
+            <strong>{{ fprSens[r - 1] ? 'SENS' : '0' }}</strong>
+          </div>
+          <div class="reg-val">{{ fmtHex(fprVals[r - 1]) }}</div>
         </div>
       </div>
 
@@ -1163,12 +1211,13 @@ function runCustom() {
 .reg-section-title { font-size: 0.8rem; font-weight: 700; color: #e2e8f0; margin: 0.55rem 0 0.35rem; }
 .reg-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   gap: 0.3rem;
 }
 .reg-cell {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 0.14rem;
   padding: 0.28rem 0.45rem;
   border-radius: 6px;
   background: #0b0d10;
@@ -1305,4 +1354,6 @@ function runCustom() {
   color: #f8fafc;
   font-size: 0.8rem;
 }
+.reg-top { display: flex; justify-content: space-between; align-items: center; }
+.reg-val { font-size: 0.67rem; color: #cbd5e1; opacity: 0.9; }
 </style>
