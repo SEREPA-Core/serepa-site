@@ -609,6 +609,19 @@ const gprSens = ref<boolean[]>(Array(32).fill(false))
 const fprSens = ref<boolean[]>(Array(32).fill(false))
 const gprVals = ref<bigint[]>(Array(32).fill(0n))
 const fprVals = ref<bigint[]>(Array(32).fill(0n))
+const changedGprs = ref<boolean[]>(Array(32).fill(false))
+const changedFprs = ref<boolean[]>(Array(32).fill(false))
+const memMap = ref<Record<string, bigint>>({})
+
+function parseImm(asm: string): bigint {
+  const clean = asm.split('#')[0].trim()
+  const mOff = clean.match(/(-?(?:0x[0-9a-fA-F]+|\d+))\s*\(/)
+  if (mOff) return BigInt(mOff[1])
+  const parts = clean.split(/[\s,]+/).filter(Boolean)
+  const last = parts[parts.length - 1]
+  if (last && /^-?(0x[0-9a-fA-F]+|\d+)$/.test(last)) return BigInt(last)
+  return 0n
+}
 const fmtHex = (v: bigint) => '0x' + (v & MASK64).toString(16).padStart(16, '0')
 const searchQuery = ref<string>('')
 const selectedId = ref<string>(SCENARIOS[0].id)
@@ -680,6 +693,9 @@ function resetSim() {
   fprSens.value = Array(32).fill(false)
   gprVals.value = Array(32).fill(0n)
   fprVals.value = Array(32).fill(0n)
+  changedGprs.value = Array(32).fill(false)
+  changedFprs.value = Array(32).fill(false)
+  memMap.value = {}
   stepIdx.value = 0
   trappedStep.value = null
   lastTrap.value = ''
@@ -710,6 +726,13 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   const nextFpr = [...fprSens.value]
   const nextGprVals = [...gprVals.value]
   const nextFprVals = [...fprVals.value]
+  const nextChgG = Array(32).fill(false)
+  const nextChgF = Array(32).fill(false)
+  const markScrubChanges = () => {
+    for (let i = 1; i < 32; i++) if (nextGpr[i] || nextGprVals[i] !== gprVals.value[i]) nextChgG[i] = nextGpr[i]
+    for (let i = 0; i < 32; i++) if (nextFpr[i] || nextFprVals[i] !== fprVals.value[i]) nextChgF[i] = nextFpr[i]
+    changedGprs.value = nextChgG; changedFprs.value = nextChgF
+  }
   lastTrap.value = ''
 
   const r1s = ins.rs1 !== undefined ? (ins.isFpRs1 ? nextFpr[ins.rs1] : (ins.rs1 !== 0 && nextGpr[ins.rs1])) : false
@@ -721,6 +744,7 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
     if (currentStepNum !== undefined) trappedStep.value = currentStepNum
     scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
     gprVals.value = nextGprVals; fprVals.value = nextFprVals
+    markScrubChanges()
     gprSens.value = Array(32).fill(false)
     fprSens.value = Array(32).fill(false)
     decFsm.value = 'DEC_IDLE (Blocked by secure_cachelines)'
@@ -735,6 +759,7 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
     if (currentStepNum !== undefined) trappedStep.value = currentStepNum
     scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
     gprVals.value = nextGprVals; fprVals.value = nextFprVals
+    markScrubChanges()
     gprSens.value = Array(32).fill(false)
     fprSens.value = Array(32).fill(false)
     decFsm.value = 'DEC_GATHER_META -> DEC_PROCESS (TAG MISMATCH) -> mcause=26'
@@ -749,6 +774,7 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
     smuInfo.value = { srcSens: false, rdSets: false, rdClears: false, readGateActive: true }
     scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
     gprVals.value = nextGprVals; fprVals.value = nextFprVals
+    markScrubChanges()
     gprSens.value = Array(32).fill(false)
     fprSens.value = Array(32).fill(false)
     lastEvent.value = `${kind}: Issue AND-gate active; Commit cleared gpr_sens_q/fpr_sens_q and scrubbed sensitive physical registers.`
@@ -763,18 +789,28 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
       if (currentStepNum !== undefined) trappedStep.value = currentStepNum
       scrubValues(nextGprVals, nextFprVals, nextGpr, nextFpr)
       gprVals.value = nextGprVals; fprVals.value = nextFprVals
+    markScrubChanges()
       gprSens.value = Array(32).fill(false)
       fprSens.value = Array(32).fill(false)
       lastEvent.value = `TRAP! ${ins.asm} blocked at commit (rs2 is sensitive). Raised mcause=24 and scrubbed all sensitive registers.`
       pushLog(`[TRAP mcause=24] ${ins.asm} -> store suppressed, registers scrubbed`)
       return
     }
+    const baseVal = ins.rs1 !== undefined ? (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1]) : 0n
+    const effAddr = ((baseVal + parseImm(ins.asm)) & MASK64).toString(16)
+    const stVal = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFprVals[ins.rs2] : (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2])) : 0n
+    memMap.value[effAddr] = stVal
+    changedGprs.value = nextChgG; changedFprs.value = nextChgF
     lastEvent.value = `Committed ${ins.asm}: rs2 is non-sensitive; store permitted.`
     pushLog(`[COMMIT] ${ins.asm} -> store allowed`)
     return
   }
 
   if (ins.op === 'sencw' || ins.op === 'sencd') {
+    const baseVal = ins.rs1 !== undefined ? (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1]) : 0n
+    const effAddr = ((baseVal + parseImm(ins.asm)) & MASK64).toString(16)
+    const stVal = ins.rs2 !== undefined ? (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2]) : 0n
+    memMap.value[effAddr] = stVal
     const w0 = cacheWays.value[0]
     w0.valid = true; if (w0.addr === '—') w0.addr = '0x80080000'; w0.sensitive = true; w0.dirty = true
     encFsm.value = 'ENC_IDLE (D$ Dirty=1, Sensitive=1 — Encrypted on Evict)'
@@ -801,26 +837,54 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   const rd = ins.rd ?? 0
   const v1 = ins.rs1 !== undefined ? (ins.isFpRs1 ? nextFprVals[ins.rs1] : (ins.rs1 === 0 ? 0n : nextGprVals[ins.rs1])) : 0n
   const v2 = ins.rs2 !== undefined ? (ins.isFpRs2 ? nextFprVals[ins.rs2] : (ins.rs2 === 0 ? 0n : nextGprVals[ins.rs2])) : 0n
+  const mnem = ins.asm.trim().split(/\s+/)[0].toLowerCase()
+  const immVal = parseImm(ins.asm)
+  const effKey = ((v1 + immVal) & MASK64).toString(16)
   let newVal = 0n
-  if (ins.op === 'lencd' || ins.op === 'lencwu') newVal = 0x5345524550410100n + BigInt(rd)
-  else if (ins.op === 'add' || ins.op === 'fadd_s') newVal = (v1 + v2) & MASK64
-  else if (ins.op === 'addi') newVal = (v1 + 16n) & MASK64
-  else if (ins.op === 'fmv_w_x' || ins.op === 'fmv_x_w') newVal = v1
-  else if (ins.op === 'xor_self' || ins.op === 'sub_self') newVal = 0n
-  else if (ins.op === 'lui') newVal = ins.asm.includes('80080') ? 0x80080000n : (ins.asm.includes('80140') ? 0x80140000n : 0x00010000n)
-  else if (ins.op === 'lw' || ins.op === 'fld') newVal = 0x0000000012345678n
-  else if (ins.op === 'jal') newVal = 0x0000000080000104n
-  else if (ins.op === 'csrrw') newVal = 0x0000000000000000n
+  if (ins.op === 'lencd' || ins.op === 'lencwu') {
+    newVal = memMap.value[effKey] !== undefined ? memMap.value[effKey] : (0x5345524500000000n | ((immVal & 0xffffn) + 0x100n + BigInt(rd)))
+  } else if (ins.op === 'add' || ins.op === 'fadd_s') {
+    if (mnem === 'sub' || mnem === 'subw') newVal = (v1 - v2) & MASK64
+    else if (mnem === 'xor') newVal = (v1 ^ v2) & MASK64
+    else if (mnem === 'or') newVal = (v1 | v2) & MASK64
+    else if (mnem === 'and') newVal = (v1 & v2) & MASK64
+    else if (mnem === 'sll') newVal = (v1 << (v2 & 63n)) & MASK64
+    else if (mnem === 'srl') newVal = (v1 & MASK64) >> (v2 & 63n)
+    else if (mnem === 'mul') newVal = (v1 * v2) & MASK64
+    else newVal = (v1 + v2) & MASK64
+  } else if (ins.op === 'addi') {
+    if (mnem === 'xori') newVal = (v1 ^ immVal) & MASK64
+    else if (mnem === 'ori') newVal = (v1 | immVal) & MASK64
+    else if (mnem === 'andi') newVal = (v1 & immVal) & MASK64
+    else if (mnem === 'slli') newVal = (v1 << (immVal & 63n)) & MASK64
+    else if (mnem === 'srli') newVal = (v1 & MASK64) >> (immVal & 63n)
+    else if (mnem === 'mv') newVal = v1
+    else newVal = (v1 + immVal) & MASK64
+  } else if (ins.op === 'fmv_w_x' || ins.op === 'fmv_x_w') {
+    newVal = v1
+  } else if (ins.op === 'xor_self' || ins.op === 'sub_self') {
+    newVal = 0n
+  } else if (ins.op === 'lui') {
+    newVal = mnem === 'lui' ? ((immVal << 12n) & MASK64) : (immVal & MASK64)
+  } else if (ins.op === 'lw' || ins.op === 'fld') {
+    newVal = memMap.value[effKey] !== undefined ? memMap.value[effKey] : (0x0000000012340000n + (immVal & 0xffffn))
+  } else if (ins.op === 'jal') {
+    newVal = 0x0000000080000104n
+  } else if (ins.op === 'csrrw') {
+    newVal = 0x0000000000000000n
+  }
 
   if (ins.isFpRd) {
     nextFpr[rd] = sets
     nextFprVals[rd] = newVal
+    nextChgF[rd] = true
     smuInfo.value = { srcSens, rdSets: sets, rdClears: clears, readGateActive: false }
     lastEvent.value = `Committed ${ins.asm}: f${rd} sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
     pushLog(`[COMMIT] ${ins.asm} -> f${rd}=${sets ? 'SENS' : '0'}`)
   } else if (rd !== 0) {
     nextGpr[rd] = sets
     nextGprVals[rd] = newVal
+    nextChgG[rd] = true
     smuInfo.value = { srcSens, rdSets: sets, rdClears: clears, readGateActive: false }
     lastEvent.value = `Committed ${ins.asm}: x${rd} (${ABI[rd]}) sensitivity = ${sets ? '1 (SENSITIVE)' : '0 (CLEAN)'}.`
     pushLog(`[COMMIT] ${ins.asm} -> x${rd}(${ABI[rd]})=${sets ? 'SENS' : '0'}`)
@@ -834,6 +898,8 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
   fprSens.value = nextFpr
   gprVals.value = nextGprVals
   fprVals.value = nextFprVals
+  changedGprs.value = nextChgG
+  changedFprs.value = nextChgF
 }
 
 function scrollToStep(idx: number) {
@@ -1006,7 +1072,7 @@ function runCustom() {
           v-for="r in 32"
           :key="'x' + (r - 1)"
           class="reg-cell"
-          :class="{ sens: gprSens[r - 1], zero: r - 1 === 0 }"
+          :class="{ sens: gprSens[r - 1], zero: r - 1 === 0, changed: changedGprs[r - 1] }"
         >
           <div class="reg-top">
             <span>x{{ r - 1 }} ({{ ABI[r - 1] }})</span>
@@ -1022,7 +1088,7 @@ function runCustom() {
           v-for="r in 32"
           :key="'f' + (r - 1)"
           class="reg-cell"
-          :class="{ sens: fprSens[r - 1] }"
+          :class="{ sens: fprSens[r - 1], changed: changedFprs[r - 1] }"
         >
           <div class="reg-top">
             <span>f{{ r - 1 }}</span>
@@ -1356,4 +1422,5 @@ function runCustom() {
 }
 .reg-top { display: flex; justify-content: space-between; align-items: center; }
 .reg-val { font-size: 0.67rem; color: #cbd5e1; opacity: 0.9; }
+.reg-cell.changed { border-color: #f59e0b !important; box-shadow: 0 0 10px rgba(245, 158, 11, 0.55); }
 </style>
