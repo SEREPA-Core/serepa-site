@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "SEREPA"
   text: "Secure RISC-V Edge Processor Architecture"
-  tagline: "Hardware-enforced confidentiality, integrity, and taint tracking built on 64-bit CVA6 with ASCON-128a."
+  tagline: "Hardware-enforced confidentiality, integrity, and non-speculative taint tracking built on 64-bit CVA6 with ASCON-128a."
   image:
     src: /images/serepa_processor_logo.jpeg
     alt: SEREPA Processor Logo
@@ -16,20 +16,20 @@ hero:
       text: ASCON-128a Generator
       link: /tools/ascon-generator
     - theme: alt
-      text: ISA & Trackers
-      link: /architecture/isa-and-trackers
+      text: Register Taint Simulator
+      link: /tools/taint-simulator
     - theme: alt
-      text: Verification (57/57)
-      link: /verification/regression
+      text: Cache & FSM Simulator
+      link: /tools/cache-fsm-simulator
     - theme: alt
       text: SEREPA RTL Repository
       link: https://github.com/SEREPA-Core/SEREPA
 
 features:
   - title: Cache-Line ASCON-128a Crypto
-    details: Authenticated encryption and decryption at 64-byte D-Cache granularity with overlapped nonce/ciphertext streaming and zero overhead on cache hits.
-  - title: Non-Speculative Taint Tracking
-    details: Commit-stage 31-bit GPR and 32-bit FPU sensitivity trackers (secure_gprs) plus per-set/way D-Cache sensitivity and dirty tracking (secure_cachelines).
+    details: Authenticated encryption and decryption at 64-byte D-Cache granularity with overlapped nonce/ciphertext streaming and zero crypto overhead on cache hits.
+  - title: Three-Stage Register Protection
+    details: Decode-stage Security Management Unit (serepa_smu), Issue-stage AND read-port gating, and Commit-stage non-speculative GPR/FPR taint tracking (secure_gprs).
   - title: Hardware Root of Trust & KDF
     details: Dedicated serepa_rot, 12-round ASCON startup Key Manager (serepa_key_manager), and write-once isolated Key Storage (serepa_key_storage) with zero software readback.
   - title: Deterministic Security Traps

@@ -15,18 +15,25 @@ export default defineConfig({
     nav: [
       { text: 'Home', link: '/' },
       { text: 'Architecture', link: '/architecture/overview' },
-      { text: 'Security & Exceptions', link: '/security/exceptions' },
-      { text: 'ASCON Generator', link: '/tools/ascon-generator' },
-      { text: 'Verification', link: '/verification/regression' }
+      { text: 'Security Policy', link: '/security/exceptions' },
+      {
+        text: 'Interactive Tools',
+        items: [
+          { text: 'ASCON-128a CT & Tag Generator', link: '/tools/ascon-generator' },
+          { text: 'LENC* / SENC* Instruction Codec', link: '/tools/instruction-codec' },
+          { text: '3-Stage Register Taint Simulator', link: '/tools/taint-simulator' },
+          { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' }
+        ]
+      }
     ],
     sidebar: [
       {
         text: 'Architecture',
         items: [
-          { text: 'System Overview', link: '/architecture/overview' },
-          { text: 'ISA & Taint Trackers', link: '/architecture/isa-and-trackers' },
-          { text: 'Key Management & RoT', link: '/architecture/key-management' },
-          { text: 'Memory Map & Metadata', link: '/architecture/memory-and-metadata' }
+          { text: 'Overview & Threat Model', link: '/architecture/overview' },
+          { text: 'ISA & 3-Stage Trackers', link: '/architecture/isa-and-trackers' },
+          { text: 'Key Management & PRNG', link: '/architecture/key-management' },
+          { text: 'Cache, Metadata & Dual-FSM ASCON', link: '/architecture/memory-and-metadata' }
         ]
       },
       {
@@ -38,18 +45,15 @@ export default defineConfig({
       {
         text: 'Interactive Tools',
         items: [
-          { text: 'ASCON-128a CT & Tag Generator', link: '/tools/ascon-generator' }
-        ]
-      },
-      {
-        text: 'Verification',
-        items: [
-          { text: 'Simulation & Regression', link: '/verification/regression' }
+          { text: 'ASCON-128a CT & Tag Generator', link: '/tools/ascon-generator' },
+          { text: 'LENC* / SENC* Instruction Codec', link: '/tools/instruction-codec' },
+          { text: '3-Stage Register Taint Simulator', link: '/tools/taint-simulator' },
+          { text: 'Dual-FSM Cache & WB_EVICT Simulator', link: '/tools/cache-fsm-simulator' }
         ]
       }
     ],
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/SEREPA-Core/serepa-site' }
+      { icon: 'github', link: 'https://github.com/SEREPA-Core/SEREPA' }
     ],
     search: {
       provider: 'local'

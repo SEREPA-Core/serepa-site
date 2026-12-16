@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="100%" style="background:#0b0d10;border-radius:10px;font-family:system-ui,-apple-system,sans-serif">
+  <defs>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef232a"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+    </marker>
+  </defs>
+  <text x="480" y="34" text-anchor="middle" fill="#f8fafc" font-size="18" font-weight="700">SEREPA On-Chip Trust Boundary vs. Untrusted System</text>
+
+  <!-- TCB Box -->
+  <rect x="30" y="55" width="520" height="335" rx="14" fill="#101318" stroke="#10b981" stroke-width="2"/>
+  <text x="290" y="82" text-anchor="middle" fill="#6ee7b7" font-size="14" font-weight="700">TRUSTED COMPUTING BASE (On-Chip Processor Core)</text>
+
+  <rect x="55" y="102" width="220" height="62" rx="8" fill="#141820" stroke="#334155"/>
+  <text x="165" y="128" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">6-Stage CVA6 Pipeline</text>
+  <text x="165" y="148" text-anchor="middle" fill="#94a3b8" font-size="11">Plaintext GPRs / FPRs + SMU</text>
+
+  <rect x="300" y="102" width="225" height="62" rx="8" fill="#141820" stroke="#334155"/>
+  <text x="412" y="128" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">L1 D-Cache (32 KB, 8-Way)</text>
+  <text x="412" y="148" text-anchor="middle" fill="#94a3b8" font-size="11">Verified Plaintext + secure_cachelines</text>
+
+  <rect x="55" y="188" width="220" height="72" rx="8" fill="#141820" stroke="#ef232a"/>
+  <text x="165" y="216" text-anchor="middle" fill="#fca5a5" font-size="13" font-weight="600">RoT → Key Manager → Key Storage</text>
+  <text x="165" y="238" text-anchor="middle" fill="#94a3b8" font-size="11">Zero SW / AXI / JTAG Readback</text>
+
+  <rect x="300" y="188" width="225" height="72" rx="8" fill="#141820" stroke="#ef232a"/>
+  <text x="412" y="216" text-anchor="middle" fill="#fca5a5" font-size="13" font-weight="600">ASCON-128a + 128-bit PRNG</text>
+  <text x="412" y="238" text-anchor="middle" fill="#94a3b8" font-size="11">64B Line Encrypt / Decrypt + Tag</text>
+
+  <rect x="55" y="284" width="470" height="84" rx="8" fill="#0d1714" stroke="#10b981" stroke-dasharray="5,4"/>
+  <text x="290" y="312" text-anchor="middle" fill="#6ee7b7" font-size="13" font-weight="700">Security Policy Enforcement</text>
+  <text x="290" y="334" text-anchor="middle" fill="#cbd5e1" font-size="11.5">mcause=24 (Sensitive Store Leak) · mcause=25 (Norm Load/Store on Sensitive Line)</text>
+  <text x="290" y="353" text-anchor="middle" fill="#cbd5e1" font-size="11.5">mcause=26 (ASCON Tag / Bounds Fail) · Trap-Boundary Register Scrubbing</text>
+
+  <!-- Untrusted Box -->
+  <rect x="615" y="55" width="315" height="335" rx="14" fill="#140f12" stroke="#ef232a" stroke-width="2"/>
+  <text x="772" y="82" text-anchor="middle" fill="#fca5a5" font-size="14" font-weight="700">UNTRUSTED EXTERNAL WORLD</text>
+
+  <rect x="640" y="106" width="265" height="58" rx="8" fill="#1a1216" stroke="#7f1d1d"/>
+  <text x="772" y="131" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">AXI4 Bus &amp; Off-Chip DRAM</text>
+  <text x="772" y="150" text-anchor="middle" fill="#fca5a5" font-size="11">Observes ONLY Ciphertext + {Nonce, Tag}</text>
+
+  <rect x="640" y="184" width="265" height="58" rx="8" fill="#1a1216" stroke="#7f1d1d"/>
+  <text x="772" y="209" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">OS, Firmware &amp; User Apps</text>
+  <text x="772" y="228" text-anchor="middle" fill="#94a3b8" font-size="11">Blocked from Keys &amp; Sensitive Plaintext</text>
+
+  <rect x="640" y="262" width="265" height="106" rx="8" fill="#1a1216" stroke="#7f1d1d"/>
+  <text x="772" y="287" text-anchor="middle" fill="#fca5a5" font-size="12.5" font-weight="700">Mitigated Attacks</text>
+  <text x="772" y="308" text-anchor="middle" fill="#cbd5e1" font-size="11">Cold-Boot · Bus Snooping · JTAG Dump</text>
+  <text x="772" y="326" text-anchor="middle" fill="#cbd5e1" font-size="11">Code Injection · Malicious OS</text>
+  <text x="772" y="344" text-anchor="middle" fill="#cbd5e1" font-size="11">Off-Chip Memory Tampering · Firmware</text>
+
+  <!-- Crossing Arrows -->
+  <line x1="525" y1="215" x2="635" y2="138" stroke="#ef232a" stroke-width="2.5" marker-end="url(#arr-red)"/>
+  <line x1="635" y1="150" x2="525" y2="227" stroke="#10b981" stroke-width="2.5" marker-end="url(#arr-green)"/>
+  <text x="582" y="132" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="700">CT + Meta</text>
+</svg>

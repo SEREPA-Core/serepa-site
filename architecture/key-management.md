@@ -10,15 +10,12 @@
 
 Per `SEREPA_HOST_2026` Sec. IV-A, SEREPA isolates key provisioning inside three dedicated hardware modules with **zero software, CSR, AXI, or JTAG readback paths**:
 
-```text
-  [SoC / Silicon RoT] ──rot_root_key_i──▶ serepa_rot ──▶ serepa_key_manager_fsm (12-round ASCON KDF)
-                                                                      │ (key_we_o, key_locked_q=1)
-                                                                      ▼
-                                                           serepa_key_storage (enc_key_q, dec_key_q)
-                                                                      │
-                                                                      ▼
-                                                                u_ascon_core
-```
+<div class="serepa-diagram-frame">
+  <img src="/diagrams/serepa_rot_kdf.svg" alt="SEREPA Root of Trust and Key Management" />
+  <div class="serepa-diagram-caption">
+    One-way hardware key derivation flow: serepa_rot → serepa_key_manager_fsm → serepa_key_storage → u_ascon_core + 128-bit PRNG.
+  </div>
+</div>
 
 ## Module Responsibilities
 
