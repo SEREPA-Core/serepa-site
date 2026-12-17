@@ -184,3 +184,30 @@ body {
 .wide-tool-page .VPDoc .aside {
   display: none !important;
 }
+
+.serepa-wide-table {
+  width: 100%;
+  overflow-x: auto;
+  margin: 1rem 0;
+  border-radius: 8px;
+}
+.serepa-wide-table table {
+  display: table !important;
+  min-width: 1220px;
+  width: 100%;
+  margin: 0 !important;
+}
+.serepa-wide-table th,
+.serepa-wide-table td {
+  min-width: 150px;
+  vertical-align: top;
+  line-height: 1.5;
+}
+.serepa-wide-table th:nth-child(2),
+.serepa-wide-table td:nth-child(2) {
+  min-width: 300px;
+}
+.serepa-wide-table th:nth-child(6),
+.serepa-wide-table td:nth-child(6) {
+  min-width: 280px;
+}
