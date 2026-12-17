@@ -485,7 +485,7 @@ function setTrapBranch(mode: TrapMode) {
             <text x="651" y="233" text-anchor="middle" fill="#34d399" font-size="9">{{ asconBusy === 'dec' ? 'Auth Tag Check' : (asconBusy === 'fail' ? 'mcause = 26' : '102 cyc/miss') }}</text>
             <text x="651" y="250" text-anchor="middle" fill="#94a3b8" font-size="8">{{ asconBusy === 'dec' ? 'CT -> PT -> D$' : 'Fill Cacheline' }}</text>
 
-            <rect x="720" y="181" width="118" height="84" rx="7" :fill="asconBusy === 'enc' ? 'rgba(251,191,36,0.18)' : '#020617')" :stroke="asconBusy === 'enc' ? '#fbbf24' : '#334155'" stroke-width="2.2" />
+            <rect x="720" y="181" width="118" height="84" rx="7" :fill="asconBusy === 'enc' ? 'rgba(251,191,36,0.18)' : '#020617'" :stroke="asconBusy === 'enc' ? '#fbbf24' : '#334155'" stroke-width="2.2" />
             <circle v-if="asconBusy === 'enc'" cx="732" cy="195" r="5" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="20 10" class="svg-spin" />
             <text x="781" y="199" text-anchor="middle" :fill="asconBusy === 'enc' ? '#fbbf24' : '#94a3b8'" font-size="10" font-weight="bold">ENC (enc_fsm_q)</text>
             <text x="779" y="217" text-anchor="middle" fill="#e2e8f0" font-size="9">{{ asconBusy === 'enc' ? 'ENCRYPTING...' : 'IDLE' }}</text>
