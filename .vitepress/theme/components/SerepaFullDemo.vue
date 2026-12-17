@@ -484,12 +484,12 @@ function setTrapBranch(mode: TrapMode) {
             <text x="608" y="233" text-anchor="middle" fill="#34d399" font-size="8.5">{{ asconBusy === 'dec' ? 'Auth Tag Check' : (asconBusy === 'fail' ? 'mcause = 26' : '102 cyc/miss') }}</text>
             <text x="608" y="250" text-anchor="middle" fill="#94a3b8" font-size="8">{{ asconBusy === 'dec' ? 'CT -> PT -> D$' : 'Fill Cacheline' }}</text>
 
-            <rect x="662" y="181" width="96" height="84" rx="7" :fill="(bootState === 'KDF_PERM' || bootState === 'KDF_INIT') ? 'rgba(56,189,248,0.18)' : '#020617'" :stroke="(bootState === 'KDF_PERM' || bootState === 'KDF_INIT') ? '#38bdf8' : '#334155'" stroke-width="2.2" />
-            <circle v-if="bootState === 'KDF_PERM'" cx="673" cy="195" r="4.5" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="18 9" class="svg-spin" />
-            <text x="712" y="199" text-anchor="middle" :fill="(bootState === 'KDF_PERM' || bootState === 'KDF_INIT') ? '#38bdf8' : '#94a3b8'" font-size="9.5" font-weight="bold">PERM (p12)</text>
-            <text x="710" y="217" text-anchor="middle" fill="#e2e8f0" font-size="8.5">{{ bootState === 'KDF_PERM' ? `ROUND ${bootRound}/11` : (bootState === 'KDF_INIT' ? 'KDF_INIT' : 'IDLE') }}</text>
-            <text x="710" y="233" text-anchor="middle" fill="#38bdf8" font-size="8.5">{{ bootState === 'KDF_PERM' ? 'Deriving Key' : 'ascon_round' }}</text>
-            <text x="710" y="250" text-anchor="middle" fill="#94a3b8" font-size="8">{{ bootState === 'KDF_PERM' ? 'RoT -> Session' : 'KDF + AEAD' }}</text>
+            <rect x="662" y="181" width="96" height="84" rx="7" :fill="(bootState === 'KDF_PERM' || bootState === 'KDF_INIT' || asconBusy === 'dec') ? 'rgba(56,189,248,0.18)' : (asconBusy === 'enc' ? 'rgba(251,191,36,0.18)' : '#020617')" :stroke="(bootState === 'KDF_PERM' || bootState === 'KDF_INIT' || asconBusy === 'dec') ? '#38bdf8' : (asconBusy === 'enc' ? '#fbbf24' : '#334155')" stroke-width="2.2" />
+            <circle v-if="bootState === 'KDF_PERM' || asconBusy === 'dec' || asconBusy === 'enc'" cx="673" cy="195" r="4.5" fill="none" :stroke="asconBusy === 'enc' ? '#fbbf24' : '#38bdf8'" stroke-width="2" stroke-dasharray="18 9" class="svg-spin" />
+            <text x="712" y="199" text-anchor="middle" :fill="(bootState === 'KDF_PERM' || bootState === 'KDF_INIT' || asconBusy === 'dec') ? '#38bdf8' : (asconBusy === 'enc' ? '#fbbf24' : '#94a3b8')" font-size="9.5" font-weight="bold">PERM (p12)</text>
+            <text x="710" y="217" text-anchor="middle" fill="#e2e8f0" font-size="8.5">{{ bootState === 'KDF_PERM' ? `ROUND ${bootRound}/11` : (bootState === 'KDF_INIT' ? 'KDF_INIT' : (asconBusy === 'dec' ? 'AEAD DEC' : (asconBusy === 'enc' ? 'AEAD ENC' : 'IDLE'))) }}</text>
+            <text x="710" y="233" text-anchor="middle" :fill="asconBusy === 'enc' ? '#fbbf24' : '#38bdf8'" font-size="8.5">{{ bootState === 'KDF_PERM' ? 'Deriving Key' : (asconBusy === 'dec' ? 'Permuting CT' : (asconBusy === 'enc' ? 'Permuting PT' : 'ascon_round')) }}</text>
+            <text x="710" y="250" text-anchor="middle" fill="#94a3b8" font-size="8">{{ bootState === 'KDF_PERM' ? 'RoT -> Session' : (asconBusy === 'dec' ? 'p12 / p8' : (asconBusy === 'enc' ? 'p12 / p8' : 'KDF + AEAD')) }}</text>
 
             <rect x="764" y="181" width="96" height="84" rx="7" :fill="asconBusy === 'enc' ? 'rgba(251,191,36,0.18)' : '#020617'" :stroke="asconBusy === 'enc' ? '#fbbf24' : '#334155'" stroke-width="2.2" />
             <circle v-if="asconBusy === 'enc'" cx="775" cy="195" r="4.5" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="18 9" class="svg-spin" />
