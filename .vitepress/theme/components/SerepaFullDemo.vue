@@ -363,10 +363,11 @@ function setTrapBranch(mode: TrapMode) {
         <text x="720" y="63" text-anchor="middle" :fill="isBooted ? '#34d399' : '#64748b'" font-size="10">0x{{ sessionKey }}</text>
         <text x="720" y="82" text-anchor="middle" :fill="isBooted ? '#34d399' : '#64748b'" font-size="10">{{ isBooted ? 'key_valid_q = 1 (ARMED)' : 'Cleared on !rst_ni' }}</text>
 
-        <rect x="900" y="16" width="190" height="88" rx="10" fill="#0b132b" :stroke="isBooted ? '#34d399' : '#334155'" stroke-width="2.5" />
-        <text x="995" y="44" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">ascon_core</text>
-        <text x="995" y="65" text-anchor="middle" :fill="isBooted ? '#34d399' : '#94a3b8'" font-size="11">{{ isBooted ? 'READY FOR SCENARIOS' : 'WAITING FOR KEY' }}</text>
-        <text x="995" y="84" text-anchor="middle" fill="#94a3b8" font-size="10">ASCON-128a Engine</text>
+        <rect x="900" y="16" width="190" height="88" rx="10" :fill="bootState === 'KDF_PERM' ? 'rgba(56,189,248,0.16)' : '#0b132b'" :stroke="bootState === 'KDF_PERM' ? '#38bdf8' : (isBooted ? '#34d399' : '#334155')" stroke-width="2.5" />
+        <circle v-if="bootState === 'KDF_PERM'" cx="922" cy="40" r="6" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-dasharray="22 10" class="svg-spin" />
+        <text x="998" y="44" text-anchor="middle" :fill="bootState === 'KDF_PERM' ? '#38bdf8' : '#f8fafc'" font-size="13" font-weight="bold">ascon_core (KDF)</text>
+        <text x="995" y="65" text-anchor="middle" :fill="bootState === 'KDF_PERM' ? '#fbbf24' : (isBooted ? '#34d399' : '#94a3b8')" font-size="11">{{ bootState === 'KDF_PERM' ? `PERMUTING R${bootRound}/11` : (isBooted ? 'READY FOR SCENARIOS' : 'WAITING FOR KEY') }}</text>
+        <text x="995" y="84" text-anchor="middle" :fill="bootState === 'KDF_PERM' ? '#38bdf8' : '#94a3b8'" font-size="10">{{ bootState === 'KDF_PERM' ? 'ASCON-p12 Active' : 'ASCON-128a Engine' }}</text>
       </svg>
     </section>
 
