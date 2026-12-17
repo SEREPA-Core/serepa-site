@@ -431,8 +431,8 @@ function setTrapBranch(mode: TrapMode) {
             <line x1="320" y1="60" x2="380" y2="60" :class="{ 'wire-flow': wireOn('w_if_ex') }" :stroke="wireOn('w_if_ex') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_if_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
             <line x1="680" y1="60" x2="740" y2="60" :class="{ 'wire-flow': wireOn('w_ex_com') }" :stroke="wireOn('w_ex_com') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ex_com') ? 'url(#p-hot)' : 'url(#p-arr)'" />
             <line x1="530" y1="100" x2="530" y2="155" :class="{ 'wire-flow': wireOn('w_dc_ex') }" :stroke="wireOn('w_dc_ex') ? '#fbbf24' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_dc_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-            <line x1="510" y1="210" x2="585" y2="210" :class="{ 'wire-flow': wireOn('w_ascon_dc') || wireOn('w_dc_ascon') }" :stroke="wireOn('w_ascon_dc') || wireOn('w_dc_ascon') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dc') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-            <line x1="825" y1="210" x2="885" y2="210" :class="{ 'wire-flow': wireOn('w_dram_ascon') || wireOn('w_ascon_dram') }" :stroke="wireOn('w_dram_ascon') || wireOn('w_ascon_dram') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dram') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+            <line x1="510" y1="210" x2="575" y2="210" :class="{ 'wire-flow': wireOn('w_ascon_dc') || wireOn('w_dc_ascon') }" :stroke="wireOn('w_ascon_dc') || wireOn('w_dc_ascon') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dc') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+            <line x1="835" y1="210" x2="885" y2="210" :class="{ 'wire-flow': wireOn('w_dram_ascon') || wireOn('w_ascon_dram') }" :stroke="wireOn('w_dram_ascon') || wireOn('w_ascon_dram') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dram') ? 'url(#p-hot)' : 'url(#p-arr)'" />
 
             <rect x="20" y="18" width="300" height="82" rx="10" fill="#0b132b" :stroke="modOn('if_id') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
             <text x="170" y="45" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">1. IF / ID + serepa_smu</text>
@@ -455,11 +455,22 @@ function setTrapBranch(mode: TrapMode) {
             <text x="265" y="220" text-anchor="middle" fill="#94a3b8" font-size="10">Normal load/store on S=1 -> mcause=25 | Dirty S=1 evict -> WB_EVICT</text>
             <text x="265" y="244" text-anchor="middle" fill="#38bdf8" font-size="10">PRNG Nonce: {{ fmtNonce.slice(0, 22) }}... (+1/cycle)</text>
 
-            <rect x="585" y="155" width="240" height="110" rx="10" fill="#0b132b" :stroke="modOn('ascon') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
-            <text x="705" y="180" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">ASCON-128a + Dual FSM</text>
-            <text x="705" y="200" text-anchor="middle" fill="#38bdf8" font-size="10">dec_fsm_q (Miss Fill: 102 cyc)</text>
-            <text x="705" y="220" text-anchor="middle" fill="#fbbf24" font-size="10">enc_fsm_q (WB_EVICT: 104 cyc)</text>
-            <text x="705" y="242" text-anchor="middle" fill="#34d399" font-size="10">Tag Fail -> mcause=26 (Discard)</text>
+            <rect x="575" y="148" width="260" height="122" rx="10" fill="#0b132b" :stroke="modOn('ascon') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
+            <text x="705" y="168" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="bold">ASCON-128a Core (Dual Engine)</text>
+
+            <!-- Inner DEC Box -->
+            <rect x="586" y="177" width="115" height="82" rx="7" fill="#020617" :stroke="asconBusy === 'dec' ? '#38bdf8' : (asconBusy === 'fail' ? '#ef4444' : '#334155')" stroke-width="2" />
+            <text x="643" y="195" text-anchor="middle" :fill="asconBusy === 'dec' ? '#38bdf8' : (asconBusy === 'fail' ? '#ef4444' : '#94a3b8')" font-size="10" font-weight="bold">DEC (dec_fsm_q)</text>
+            <text x="643" y="213" text-anchor="middle" fill="#e2e8f0" font-size="9">{{ asconBusy === 'dec' ? 'DECRYPTING...' : (asconBusy === 'fail' ? 'TAG MISMATCH!' : 'IDLE') }}</text>
+            <text x="643" y="229" text-anchor="middle" fill="#34d399" font-size="9">{{ asconBusy === 'dec' ? 'Auth Tag Check' : (asconBusy === 'fail' ? 'mcause = 26' : '102 cyc/miss') }}</text>
+            <text x="643" y="246" text-anchor="middle" fill="#94a3b8" font-size="8">{{ asconBusy === 'dec' ? 'CT -> PT' : 'Fill Cacheline' }}</text>
+
+            <!-- Inner ENC Box -->
+            <rect x="709" y="177" width="115" height="82" rx="7" fill="#020617" :stroke="asconBusy === 'enc' ? '#fbbf24' : '#334155'" stroke-width="2" />
+            <text x="766" y="195" text-anchor="middle" :fill="asconBusy === 'enc' ? '#fbbf24' : '#94a3b8'" font-size="10" font-weight="bold">ENC (enc_fsm_q)</text>
+            <text x="766" y="213" text-anchor="middle" fill="#e2e8f0" font-size="9">{{ asconBusy === 'enc' ? 'ENCRYPTING...' : 'IDLE' }}</text>
+            <text x="766" y="229" text-anchor="middle" fill="#fbbf24" font-size="9">{{ asconBusy === 'enc' ? 'Gen 128b Tag' : '104 cyc/evict' }}</text>
+            <text x="766" y="246" text-anchor="middle" fill="#94a3b8" font-size="8">{{ asconBusy === 'enc' ? 'PT -> CT + Nonce' : 'WB_EVICT' }}</text>
 
             <rect x="885" y="155" width="155" height="110" rx="10" fill="#0b132b" :stroke="modOn('dram') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
             <text x="962" y="180" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="bold">Off-Chip DRAM</text>
