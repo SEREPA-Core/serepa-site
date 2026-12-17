@@ -2,7 +2,7 @@
   Project: SEREPA
   File: .vitepress/theme/components/SerepaFullDemo.vue
   Component / Stage: Web Component
-  Description: Eye-catching animated SEREPA pipeline & SoC demo with live clock cycles, ASCON-128a loading spinner/data transform, glowing wires, inline tracker rectangles, and trap injection.
+  Description: Two-phase full-width SEREPA demo: (1) Hardware Boot & RoT -> Key Manager -> Key Storage -> ASCON with Boot Reset, (2) 5-Stage Pipeline, D-Cache, Trackers & Trap Scenarios with independent Scenario Reset.
   Author: Mohammad Ismael
 -->
 <script setup lang="ts">
@@ -15,7 +15,7 @@ interface DemoStep {
   asm: string
   desc: string
   cycCost: number
-  asconBusy: '' | 'kdf' | 'dec' | 'enc' | 'fail'
+  asconBusy: '' | 'dec' | 'enc' | 'fail'
   asconLabel: string
   activeModules: string[]
   activeWires: string[]
@@ -28,23 +28,85 @@ const ABI = [
   'a6','a7','s2','s3','s4','s5','s6','s7','s8','s9','s10','s11','t3','t4','t5','t6'
 ]
 
+// ---------------- PHASE 1: HARDWARE BOOT & ROT ----------------
+const bootState = ref<'RESET' | 'KDF_INIT' | 'KDF_PERM' | 'READY'>('RESET')
+const bootRound = ref(0)
+const bootCycle = ref(0)
+const sessionKey = ref('00000000000000000000000000000000')
+const bootTimer = ref<number | null>(null)
+const isBooted = computed(() => bootState.value === 'READY')
+
+function stopBootTimer() {
+  if (bootTimer.value !== null) { clearInterval(bootTimer.value); bootTimer.value = null }
+}
+
+function resetBoot() {
+  stopBootTimer()
+  bootState.value = 'RESET'
+  bootRound.value = 0
+  bootCycle.value = 0
+  sessionKey.value = '00000000000000000000000000000000'
+  resetScenario()
+}
+
+function stepBoot() {
+  if (bootState.value === 'READY') { stopBootTimer(); return }
+  bootCycle.value++
+  if (bootState.value === 'RESET') {
+    bootState.value = 'KDF_INIT'
+    return
+  }
+  if (bootState.value === 'KDF_INIT') {
+    bootState.value = 'KDF_PERM'
+    bootRound.value = 0
+    return
+  }
+  if (bootState.value === 'KDF_PERM') {
+    if (bootRound.value >= 11) {
+      bootState.value = 'READY'
+      sessionKey.value = '623441e325aad17e60153f911db79090'
+      stopBootTimer()
+      bannerText.value = 'SEREPA Ready! Session Key 0x623441e325aad17e60153f911db79090 locked in serepa_key_storage. Select a scenario below.'
+    } else {
+      bootRound.value++
+    }
+  }
+}
+
+function autoBoot() {
+  if (bootTimer.value !== null) { stopBootTimer(); return }
+  if (bootState.value === 'READY') resetBoot()
+  bootTimer.value = window.setInterval(() => {
+    if (bootState.value === 'READY') { stopBootTimer(); return }
+    stepBoot()
+  }, 180)
+}
+
+function quickBoot() {
+  stopBootTimer()
+  bootState.value = 'READY'
+  bootRound.value = 11
+  bootCycle.value = 14
+  sessionKey.value = '623441e325aad17e60153f911db79090'
+  bannerText.value = 'SEREPA Ready! Session Key 0x623441e325aad17e60153f911db79090 armed. Click "Step Next" or "Auto-Play Scenario".'
+}
+
+// ---------------- PHASE 2: PIPELINE & SCENARIO ----------------
 const trapMode = ref<TrapMode>('clean')
 const stepIdx = ref(0)
 const autoTimer = ref<number | null>(null)
 const sidebarEl = ref<HTMLElement | null>(null)
 
-const cycle = ref(0)
+const scenCycle = ref(0)
 const lastCycDelta = ref(0)
-const asconBusy = ref<'' | 'kdf' | 'dec' | 'enc' | 'fail'>('')
+const asconBusy = ref<'' | 'dec' | 'enc' | 'fail'>('')
 const asconLabel = ref('ASCON-128a Idle (0 cyc)')
 const asconIn = ref('—')
 const asconOut = ref('—')
 
-const sessionKey = ref('00000000000000000000000000000000')
-const keyLocked = ref(false)
 const prngNonce = ref(0xdb2814d85b3e51605763379dae9f3128n)
 const activeTrap = ref('')
-const bannerText = ref('Power-On Reset: Click "Step Next" or "Auto-Play Full Demo" to watch SEREPA boot, decrypt, evict, and enforce traps.')
+const bannerText = ref('Boot SEREPA above first (or click "Quick Boot") to arm the Session Key, then run any scenario.')
 
 const gprSens = ref<boolean[]>(Array(32).fill(false))
 const fprSens = ref<boolean[]>(Array(32).fill(false))
@@ -81,44 +143,11 @@ function scrubAllRegs() {
 
 const baseSteps: DemoStep[] = [
   {
-    phase: '1. RoT Boot',
-    asm: 'RESET_RELEASE -> serepa_rot -> serepa_key_manager',
-    desc: 'Hardware-only RoT (0x53455245...) feeds serepa_key_manager. Software/CSR/AXI buses are physically isolated.',
-    cycCost: 1,
-    asconBusy: 'kdf',
-    asconLabel: 'KDF_INIT: Sampling RoT + "SEREPA_KDF_V1" (1 cyc)',
-    activeModules: ['rot', 'km'],
-    activeWires: ['w_rot_km'],
-    apply: () => {
-      asconIn.value = 'RoT: 0x5345524550415f52...'
-      asconOut.value = 'Initializing 320-bit state...'
-    }
-  },
-  {
-    phase: '1. ASCON KDF',
-    asm: 'KDF_PERM (12 rounds) -> Lock serepa_key_storage',
-    desc: '12-round ASCON-p12 KDF completes in 13 cycles, latching 0x623441e325aad17e60153f911db79090 and locking Key Manager.',
-    cycCost: 13,
-    asconBusy: 'kdf',
-    asconLabel: 'KDF_DONE_LOCK: Session Key Armed (13 cyc)',
-    activeModules: ['km', 'ks', 'ascon'],
-    activeWires: ['w_km_ks', 'w_ks_ascon'],
-    apply: () => {
-      sessionKey.value = '623441e325aad17e60153f911db79090'
-      keyLocked.value = true
-      asconIn.value = '12 Rounds ASCON-p12'
-      asconOut.value = 'Key: 0x623441e325aad17e...'
-    }
-  },
-  {
-    phase: '2. Setup',
+    phase: '1. Address Setup',
     asm: 'la s0, 0x80080000  |  la sp, 0x80140000',
     desc: 'Standard address setup in ID -> EX -> Commit. Registers s0 and sp are clean (0).',
-    cycCost: 2,
-    asconBusy: '',
-    asconLabel: 'ASCON-128a Idle (0 crypto cyc)',
-    activeModules: ['if_id', 'ex', 'commit'],
-    activeWires: ['w_if_ex', 'w_ex_com'],
+    cycCost: 2, asconBusy: '', asconLabel: 'ASCON-128a Armed & Idle (0 cyc)',
+    activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_if_ex', 'w_ex_com'],
     apply: () => {
       clearChg()
       gprVals.value[8] = 0x80080000n; chgGpr.value[8] = true
@@ -127,12 +156,10 @@ const baseSteps: DemoStep[] = [
     }
   },
   {
-    phase: '2. LENC* Miss',
+    phase: '2. LENC* Cold Miss',
     asm: 'lencd a0, 0(s0)  # Cold Miss -> ASCON Decrypt (102 cyc)',
     desc: 'D-Cache misses on 0x80080000. dec_fsm_q fetches CT + {Nonce, Tag}, ASCON-128a decrypts & verifies tag (102 cyc), fills Way 0 (S=1), and taints a0.',
-    cycCost: 102,
-    asconBusy: 'dec',
-    asconLabel: 'DECRYPTING + AUTH TAG CHECK (102 cyc)',
+    cycCost: 102, asconBusy: 'dec', asconLabel: 'DECRYPTING + AUTH TAG CHECK (102 cyc)',
     activeModules: ['if_id', 'ex', 'commit', 'dcache', 'ascon', 'dram'],
     activeWires: ['w_dram_ascon', 'w_ascon_dc', 'w_dc_ex', 'w_ex_com'],
     apply: () => {
@@ -144,14 +171,11 @@ const baseSteps: DemoStep[] = [
     }
   },
   {
-    phase: '3. Taint Flow',
+    phase: '3. GPR/FPU Taint',
     asm: 'addi a1, a0, 0x10  |  fmv.w.x f1, a0  |  fadd.s f2, f1, f1',
-    desc: 'Commit stage propagates taint across GPR (a1) and FPU (f1, f2) in 3 cycles with zero crypto overhead.',
-    cycCost: 3,
-    asconBusy: '',
-    asconLabel: 'ASCON-128a Idle (0 crypto cyc)',
-    activeModules: ['if_id', 'ex', 'commit'],
-    activeWires: ['w_if_ex', 'w_ex_com'],
+    desc: 'Commit propagates taint across GPR (a1) and FPU (f1, f2) in 3 cycles with zero crypto overhead.',
+    cycCost: 3, asconBusy: '', asconLabel: 'ASCON-128a Armed & Idle (0 cyc)',
+    activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_if_ex', 'w_ex_com'],
     apply: () => {
       clearChg()
       gprVals.value[11] = 0xdeadbeafdeadbef0n; gprSens.value[11] = true; chgGpr.value[11] = true
@@ -162,26 +186,20 @@ const baseSteps: DemoStep[] = [
   {
     phase: '4. SENC* Store',
     asm: 'sencd a1, 0x40(s0)  # Encrypted Store -> Way 1 (D=1, S=1)',
-    desc: 'SENC* of sensitive a1 is permitted. Way 1 (0x80080040) becomes Dirty=1, Sensitive=1 (plaintext stays safely inside on-chip D$).',
-    cycCost: 4,
-    asconBusy: '',
-    asconLabel: 'D$ Dirty=1, Sensitive=1 (Encrypted on Evict)',
-    activeModules: ['if_id', 'ex', 'commit', 'dcache'],
-    activeWires: ['w_if_ex', 'w_ex_com', 'w_dc_ex'],
+    desc: 'SENC* of sensitive a1 is permitted. Way 1 (0x80080040) becomes Dirty=1, Sensitive=1 (stays plaintext on-chip until eviction).',
+    cycCost: 4, asconBusy: '', asconLabel: 'D$ Dirty=1, Sensitive=1 (Encrypted on Evict)',
+    activeModules: ['if_id', 'ex', 'commit', 'dcache'], activeWires: ['w_if_ex', 'w_ex_com', 'w_dc_ex'],
     apply: () => {
       clearChg()
       ways.value[1] = { way: 1, valid: true, addr: '0x80080040', dirty: true, sensitive: true, justChanged: true }
     }
   },
   {
-    phase: '4. WB_EVICT',
+    phase: '5. WB_EVICT',
     asm: 'Set Full -> Evict Way 1 (enc_fsm_q + PRNG Nonce, 104 cyc)',
     desc: 'Ways 2..7 fill and evict dirty sensitive Way 1. PRNG supplies fresh 128-bit nonce, ASCON-128a encrypts + tags victim line (104 cyc), and DRAM receives CT+{Nonce,Tag}.',
-    cycCost: 104,
-    asconBusy: 'enc',
-    asconLabel: 'ENCRYPTING WB_EVICT + PRNG NONCE (104 cyc)',
-    activeModules: ['dcache', 'prng', 'ascon', 'dram'],
-    activeWires: ['w_prng_ascon', 'w_dc_ascon', 'w_ascon_dram'],
+    cycCost: 104, asconBusy: 'enc', asconLabel: 'ENCRYPTING WB_EVICT + PRNG NONCE (104 cyc)',
+    activeModules: ['dcache', 'ascon', 'dram'], activeWires: ['w_dc_ascon', 'w_ascon_dram'],
     apply: () => {
       clearChg()
       for (let w = 2; w < 8; w++) {
@@ -197,59 +215,43 @@ const baseSteps: DemoStep[] = [
 const branchStep = computed<DemoStep>(() => {
   if (trapMode.value === 'mcause24') {
     return {
-      phase: '5. TRAP mcause=24',
+      phase: '6. TRAP mcause=24',
       asm: 'sw a1, 0(sp)  # Standard Store of Sensitive GPR a1',
       desc: 'TRAP mcause=24 (SEREPA_SEC_STORE_GPR_VIOLATION)! Commit suppresses store, triggers Issue AND-gate, and scrubs all sensitive GPRs & FPRs to 0x0!',
-      cycCost: 1,
-      asconBusy: 'fail',
-      asconLabel: 'TRAP mcause=24 — Store Blocked & Regfile Scrubbed!',
-      activeModules: ['if_id', 'ex', 'commit'],
-      activeWires: ['w_ex_com'],
-      trap: 'mcause = 24 (SEREPA_SEC_STORE_GPR_VIOLATION)',
+      cycCost: 1, asconBusy: 'fail', asconLabel: 'TRAP mcause=24 — Store Blocked & Regfile Scrubbed!',
+      activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_ex_com'], trap: 'mcause = 24',
       apply: () => { clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 24 (SEREPA_SEC_STORE_GPR_VIOLATION)' }
     }
   }
   if (trapMode.value === 'mcause25') {
     return {
-      phase: '5. TRAP mcause=25',
+      phase: '6. TRAP mcause=25',
       asm: 'lw t0, 0(s0)  # Normal Load on Sensitive Way 0',
       desc: 'TRAP mcause=25 (SEREPA_SEC_CACHE_ACCESS_FAULT)! secure_cachelines blocks normal load on Sensitive Way 0, zeros result, and scrubs all registers!',
-      cycCost: 1,
-      asconBusy: 'fail',
-      asconLabel: 'TRAP mcause=25 — Cache Access Blocked & Regfile Scrubbed!',
-      activeModules: ['if_id', 'ex', 'commit', 'dcache'],
-      activeWires: ['w_dc_ex', 'w_ex_com'],
-      trap: 'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)',
+      cycCost: 1, asconBusy: 'fail', asconLabel: 'TRAP mcause=25 — Cache Access Blocked & Regfile Scrubbed!',
+      activeModules: ['if_id', 'ex', 'commit', 'dcache'], activeWires: ['w_dc_ex', 'w_ex_com'], trap: 'mcause = 25',
       apply: () => { clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)' }
     }
   }
   if (trapMode.value === 'mcause26') {
     return {
-      phase: '5. TRAP mcause=26',
+      phase: '6. TRAP mcause=26',
       asm: 'lencd t1, 0(0x80080300)  # Tampered Ciphertext/Tag',
       desc: 'TRAP mcause=26 (SEREPA_SEC_AUTH_FAILURE)! ASCON-128a tag check fails after 102 cyc; line is discarded (t1 NOT written) and registers are scrubbed!',
-      cycCost: 102,
-      asconBusy: 'fail',
-      asconLabel: 'TAG MISMATCH -> mcause=26 (Line Discarded!)',
-      activeModules: ['if_id', 'ex', 'commit', 'ascon', 'dram'],
-      activeWires: ['w_dram_ascon', 'w_ascon_dc'],
-      trap: 'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)',
+      cycCost: 102, asconBusy: 'fail', asconLabel: 'TAG MISMATCH -> mcause=26 (Line Discarded!)',
+      activeModules: ['if_id', 'ex', 'commit', 'ascon', 'dram'], activeWires: ['w_dram_ascon', 'w_ascon_dc'], trap: 'mcause = 26',
       apply: () => {
         clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)'
-        asconIn.value = 'CT + TAMPERED TAG!'
-        asconOut.value = 'AUTH FAILED -> DISCARDED'
+        asconIn.value = 'CT + TAMPERED TAG!'; asconOut.value = 'AUTH FAILED -> DISCARDED'
       }
     }
   }
   return {
-    phase: '5. Clean MRET',
+    phase: '6. Clean MRET',
     asm: 'xor a0, a0, a0  |  xor a1, a1, a1  |  mret',
     desc: 'Clean sanitization & MRET: Issue AND-gate + Commit scrub clear all sensitive GPRs & FPRs cleanly with 0 traps!',
-    cycCost: 3,
-    asconBusy: '',
-    asconLabel: 'Clean Privilege Exit (0 Traps)',
-    activeModules: ['if_id', 'ex', 'commit'],
-    activeWires: ['w_if_ex', 'w_ex_com'],
+    cycCost: 3, asconBusy: '', asconLabel: 'Clean Privilege Exit (0 Traps)',
+    activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_if_ex', 'w_ex_com'],
     apply: () => { clearChg(); scrubAllRegs(); gprVals.value[10] = 0n; gprVals.value[11] = 0n }
   }
 })
@@ -260,23 +262,18 @@ const modOn = (m: string) => curStep.value?.activeModules.includes(m) ?? false
 const wireOn = (w: string) => curStep.value?.activeWires.includes(w) ?? false
 
 function stopAuto() {
-  if (autoTimer.value !== null) {
-    clearInterval(autoTimer.value)
-    autoTimer.value = null
-  }
+  if (autoTimer.value !== null) { clearInterval(autoTimer.value); autoTimer.value = null }
 }
-onUnmounted(stopAuto)
+onUnmounted(() => { stopAuto(); stopBootTimer() })
 
-function resetDemo() {
+function resetScenario() {
   stopAuto()
   stepIdx.value = 0
-  cycle.value = 0
+  scenCycle.value = 0
   lastCycDelta.value = 0
   asconBusy.value = ''
-  asconLabel.value = 'ASCON-128a Idle (0 cyc)'
+  asconLabel.value = isBooted.value ? 'ASCON-128a Armed & Idle (0 cyc)' : 'Waiting for RoT Boot...'
   asconIn.value = '—'; asconOut.value = '—'
-  sessionKey.value = '00000000000000000000000000000000'
-  keyLocked.value = false
   prngNonce.value = 0xdb2814d85b3e51605763379dae9f3128n
   activeTrap.value = ''
   gprSens.value = Array(32).fill(false)
@@ -285,17 +282,17 @@ function resetDemo() {
   fprVals.value = Array(32).fill(0n)
   clearChg()
   ways.value = makeWays()
-  bannerText.value = 'Power-On Reset: Click "Step Next" or "Auto-Play Full Demo" to watch SEREPA boot, decrypt, evict, and enforce traps.'
+  bannerText.value = isBooted.value
+    ? 'Scenario Reset (Session Key remains armed!). Click "Step Next" or "Auto-Play Scenario".'
+    : 'Boot SEREPA above first (or click "Quick Boot") to arm the Session Key.'
 }
 
 function stepNext() {
-  if (stepIdx.value >= allSteps.value.length) {
-    resetDemo()
-    return
-  }
+  if (!isBooted.value) quickBoot()
+  if (stepIdx.value >= allSteps.value.length) { resetScenario(); return }
   const idx = stepIdx.value
   const st = allSteps.value[idx]
-  cycle.value += st.cycCost
+  scenCycle.value += st.cycCost
   lastCycDelta.value = st.cycCost
   prngNonce.value += BigInt(st.cycCost)
   asconBusy.value = st.asconBusy
@@ -310,18 +307,13 @@ function stepNext() {
 }
 
 function toggleAuto() {
-  if (autoTimer.value !== null) {
-    stopAuto()
-    return
-  }
-  if (stepIdx.value >= allSteps.value.length) resetDemo()
+  if (autoTimer.value !== null) { stopAuto(); return }
+  if (!isBooted.value) quickBoot()
+  if (stepIdx.value >= allSteps.value.length) resetScenario()
   autoTimer.value = window.setInterval(() => {
-    if (stepIdx.value >= allSteps.value.length) {
-      stopAuto()
-      return
-    }
+    if (stepIdx.value >= allSteps.value.length) { stopAuto(); return }
     stepNext()
-  }, 1450)
+  }, 1350)
 }
 
 function setTrapBranch(mode: TrapMode) {
@@ -334,160 +326,194 @@ function setTrapBranch(mode: TrapMode) {
 </script>
 
 <template>
-  <div class="demo-layout">
-    <div class="demo-main">
-      <!-- Top Bar + Clock Counter -->
-      <div class="demo-bar">
-        <div class="demo-btns">
-          <button type="button" class="dbtn primary" @click="stepNext">
-            {{ stepIdx >= allSteps.length ? 'Restart Demo' : `Step Next (${stepIdx + 1}/${allSteps.length})` }}
-          </button>
-          <button type="button" class="dbtn glow" @click="toggleAuto">{{ autoTimer !== null ? 'Pause' : 'Auto-Play Full Demo' }}</button>
-          <button type="button" class="dbtn" @click="resetDemo">Reset</button>
-
-          <div class="clk-cluster">
-            <span class="clk-pill">CLK: <strong>{{ cycle }}</strong> cyc</span>
-            <span v-if="lastCycDelta > 0" class="clk-delta">+{{ lastCycDelta }} cyc</span>
-          </div>
+  <div class="full-wrap">
+    <!-- SECTION 1: HARDWARE BOOT & ROT KEY INFRASTRUCTURE -->
+    <section class="boot-panel">
+      <div class="panel-hdr">
+        <div class="panel-title">
+          <span class="phase-tag">Phase 1 — Hardware Boot</span>
+          <strong>RoT → Key Manager (12-Round ASCON-p12) → Key Storage → ASCON-128a</strong>
         </div>
-
-        <div class="trap-branch-bar">
-          <span class="tb-lbl">Step 8 Outcome:</span>
-          <button type="button" class="tbtn" :class="{ active: trapMode === 'clean' }" @click="setTrapBranch('clean')">Clean MRET</button>
-          <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause24' }" @click="setTrapBranch('mcause24')">Trap mcause=24 (sw leak)</button>
-          <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause25' }" @click="setTrapBranch('mcause25')">Trap mcause=25 (lw on D$)</button>
-          <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause26' }" @click="setTrapBranch('mcause26')">Trap mcause=26 (Bad Tag)</button>
+        <div class="boot-controls">
+          <button type="button" class="dbtn primary" @click="stepBoot" :disabled="isBooted">Step Boot</button>
+          <button type="button" class="dbtn glow" @click="autoBoot" :disabled="isBooted">{{ bootTimer !== null ? 'Pause Boot' : 'Auto-Boot' }}</button>
+          <button type="button" class="dbtn" @click="quickBoot" :disabled="isBooted">Quick Boot (Instant)</button>
+          <button type="button" class="dbtn danger" @click="resetBoot">Reset Boot (!rst_ni)</button>
+          <span class="clk-pill">Boot CLK: <strong>{{ bootCycle }}</strong>/14</span>
         </div>
       </div>
 
-      <!-- Live Status + ASCON Spinner Strip -->
-      <div class="status-crypto-row">
-        <div class="demo-banner" :class="{ trapped: !!activeTrap }">
-          <strong>{{ activeTrap || (curStep?.phase ?? 'RESET') }}:</strong> {{ bannerText }}
+      <svg viewBox="0 0 1100 120" class="boot-svg" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="b-arr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#475569" /></marker>
+          <marker id="b-hot" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#38bdf8" /></marker>
+          <marker id="b-ok" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#34d399" /></marker>
+        </defs>
+        <line x1="210" y1="60" x2="285" y2="60" :class="{ 'wire-flow': bootState === 'KDF_INIT' }" :stroke="bootState !== 'RESET' ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="bootState !== 'RESET' ? 'url(#b-hot)' : 'url(#b-arr)'" />
+        <line x1="535" y1="60" x2="610" y2="60" :class="{ 'wire-flow': bootState === 'KDF_PERM' }" :stroke="isBooted ? '#34d399' : (bootState === 'KDF_PERM' ? '#38bdf8' : '#334155')" stroke-width="3.5" :marker-end="isBooted ? 'url(#b-ok)' : 'url(#b-arr)'" />
+        <line x1="830" y1="60" x2="900" y2="60" :stroke="isBooted ? '#34d399' : '#334155'" stroke-width="3.5" :marker-end="isBooted ? 'url(#b-ok)' : 'url(#b-arr)'" />
+
+        <rect x="10" y="16" width="200" height="88" rx="10" fill="#0b132b" :stroke="bootState !== 'RESET' ? '#38bdf8' : '#334155'" stroke-width="2.5" />
+        <text x="110" y="42" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">serepa_rot</text>
+        <text x="110" y="62" text-anchor="middle" fill="#38bdf8" font-size="10">0x5345524550415f52...</text>
+        <text x="110" y="82" text-anchor="middle" fill="#94a3b8" font-size="10">HW-Only Root (No CSR/AXI)</text>
+
+        <rect x="285" y="16" width="250" height="88" rx="10" fill="#0b132b" :stroke="bootState === 'KDF_PERM' ? '#38bdf8' : (isBooted ? '#34d399' : '#334155')" stroke-width="2.5" />
+        <text x="410" y="42" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">serepa_key_manager</text>
+        <text x="410" y="62" text-anchor="middle" fill="#fbbf24" font-size="11">State: {{ bootState }} (Round {{ bootRound }}/11)</text>
+        <text x="410" y="82" text-anchor="middle" :fill="isBooted ? '#34d399' : '#94a3b8'" font-size="10">{{ isBooted ? 'key_locked_o = 1 (LOCKED)' : '12-Round ASCON-p12 KDF' }}</text>
+
+        <rect x="610" y="16" width="220" height="88" rx="10" fill="#0b132b" :stroke="isBooted ? '#34d399' : '#334155'" stroke-width="2.5" />
+        <text x="720" y="42" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">serepa_key_storage</text>
+        <text x="720" y="63" text-anchor="middle" :fill="isBooted ? '#34d399' : '#64748b'" font-size="10">0x{{ sessionKey }}</text>
+        <text x="720" y="82" text-anchor="middle" :fill="isBooted ? '#34d399' : '#64748b'" font-size="10">{{ isBooted ? 'key_valid_q = 1 (ARMED)' : 'Cleared on !rst_ni' }}</text>
+
+        <rect x="900" y="16" width="190" height="88" rx="10" fill="#0b132b" :stroke="isBooted ? '#34d399' : '#334155'" stroke-width="2.5" />
+        <text x="995" y="44" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">ascon_core</text>
+        <text x="995" y="65" text-anchor="middle" :fill="isBooted ? '#34d399' : '#94a3b8'" font-size="11">{{ isBooted ? 'READY FOR SCENARIOS' : 'WAITING FOR KEY' }}</text>
+        <text x="995" y="84" text-anchor="middle" fill="#94a3b8" font-size="10">ASCON-128a Engine</text>
+      </svg>
+    </section>
+
+    <!-- SECTION 2: CPU PIPELINE, CACHE & SCENARIOS -->
+    <div class="demo-layout" :class="{ unbooted: !isBooted }">
+      <div class="demo-main">
+        <div class="demo-bar">
+          <div class="demo-btns">
+            <span class="phase-tag">Phase 2 — Execution</span>
+            <button type="button" class="dbtn primary" @click="stepNext">
+              {{ stepIdx >= allSteps.length ? 'Restart Scenario' : `Step Next (${stepIdx + 1}/${allSteps.length})` }}
+            </button>
+            <button type="button" class="dbtn glow" @click="toggleAuto">{{ autoTimer !== null ? 'Pause' : 'Auto-Play Scenario' }}</button>
+            <button type="button" class="dbtn" @click="resetScenario">Reset Scenario (Keep Key)</button>
+
+            <div class="clk-cluster">
+              <span class="clk-pill">Scenario CLK: <strong>{{ scenCycle }}</strong> cyc</span>
+              <span v-if="lastCycDelta > 0" class="clk-delta">+{{ lastCycDelta }} cyc</span>
+            </div>
+          </div>
+
+          <div class="trap-branch-bar">
+            <span class="tb-lbl">Step 6 Outcome:</span>
+            <button type="button" class="tbtn" :class="{ active: trapMode === 'clean' }" @click="setTrapBranch('clean')">Clean MRET</button>
+            <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause24' }" @click="setTrapBranch('mcause24')">Trap mcause=24 (sw leak)</button>
+            <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause25' }" @click="setTrapBranch('mcause25')">Trap mcause=25 (lw on D$)</button>
+            <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause26' }" @click="setTrapBranch('mcause26')">Trap mcause=26 (Bad Tag)</button>
+          </div>
         </div>
-        <div class="ascon-live-box" :class="asconBusy">
-          <div class="ascon-hdr">
-            <span v-if="asconBusy === 'dec' || asconBusy === 'enc' || asconBusy === 'kdf'" class="spinner" />
-            <span v-else-if="asconBusy === 'fail'" class="dot-err" />
-            <span v-else class="dot-idle" />
-            <strong>{{ asconLabel }}</strong>
+
+        <div class="status-crypto-row">
+          <div class="demo-banner" :class="{ trapped: !!activeTrap }">
+            <strong>{{ activeTrap || (curStep?.phase ?? (isBooted ? 'READY' : 'LOCKED')) }}:</strong> {{ bannerText }}
           </div>
-          <div class="ascon-io">
-            <span>In: <code>{{ asconIn }}</code></span>
-            <span>Out: <code>{{ asconOut }}</code></span>
+          <div class="ascon-live-box" :class="asconBusy">
+            <div class="ascon-hdr">
+              <span v-if="asconBusy === 'dec' || asconBusy === 'enc'" class="spinner" />
+              <span v-else-if="asconBusy === 'fail'" class="dot-err" />
+              <span v-else class="dot-idle" />
+              <strong>{{ asconLabel }}</strong>
+            </div>
+            <div class="ascon-io">
+              <span>In: <code>{{ asconIn }}</code></span>
+              <span>Out: <code>{{ asconOut }}</code></span>
+            </div>
+            <div v-if="asconBusy === 'dec' || asconBusy === 'enc'" class="prog-bar"><div class="prog-fill" /></div>
           </div>
-          <div v-if="asconBusy === 'dec' || asconBusy === 'enc' || asconBusy === 'kdf'" class="prog-bar"><div class="prog-fill" /></div>
+        </div>
+
+        <div class="soc-wrap">
+          <svg viewBox="0 0 1060 280" class="soc-svg" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="p-arr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#475569" /></marker>
+              <marker id="p-hot" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#38bdf8" /></marker>
+            </defs>
+
+            <line x1="320" y1="60" x2="380" y2="60" :class="{ 'wire-flow': wireOn('w_if_ex') }" :stroke="wireOn('w_if_ex') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_if_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+            <line x1="680" y1="60" x2="740" y2="60" :class="{ 'wire-flow': wireOn('w_ex_com') }" :stroke="wireOn('w_ex_com') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ex_com') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+            <line x1="530" y1="100" x2="530" y2="155" :class="{ 'wire-flow': wireOn('w_dc_ex') }" :stroke="wireOn('w_dc_ex') ? '#fbbf24' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_dc_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+            <line x1="510" y1="210" x2="585" y2="210" :class="{ 'wire-flow': wireOn('w_ascon_dc') || wireOn('w_dc_ascon') }" :stroke="wireOn('w_ascon_dc') || wireOn('w_dc_ascon') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dc') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+            <line x1="825" y1="210" x2="885" y2="210" :class="{ 'wire-flow': wireOn('w_dram_ascon') || wireOn('w_ascon_dram') }" :stroke="wireOn('w_dram_ascon') || wireOn('w_ascon_dram') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dram') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+
+            <rect x="20" y="18" width="300" height="82" rx="10" fill="#0b132b" :stroke="modOn('if_id') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
+            <text x="170" y="45" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">1. IF / ID + serepa_smu</text>
+            <text x="170" y="65" text-anchor="middle" fill="#38bdf8" font-size="10">Decode LENC* / SENC* &amp; Taint Check</text>
+            <text x="170" y="83" text-anchor="middle" fill="#94a3b8" font-size="10">Issue AND Read-Gate Control</text>
+
+            <rect x="380" y="18" width="300" height="82" rx="10" fill="#0b132b" :stroke="modOn('ex') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
+            <text x="530" y="45" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">2. Issue / EX / LSU</text>
+            <text x="530" y="65" text-anchor="middle" fill="#fbbf24" font-size="10">ALU / FPU / LENC-SENC LSU</text>
+            <text x="530" y="83" text-anchor="middle" fill="#94a3b8" font-size="10">Speculative Isolation</text>
+
+            <rect x="740" y="18" width="300" height="82" rx="10" fill="#0b132b" :stroke="activeTrap ? '#ef4444' : (modOn('commit') ? '#34d399' : '#334155')" stroke-width="2.5" />
+            <text x="890" y="45" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">3. Commit + secure_gprs</text>
+            <text x="890" y="65" text-anchor="middle" :fill="activeTrap ? '#ef4444' : '#34d399'" font-size="10" font-weight="bold">{{ activeTrap || 'Non-Speculative Taint Update' }}</text>
+            <text x="890" y="83" text-anchor="middle" fill="#94a3b8" font-size="10">Policy Trap + Physical Scrub</text>
+
+            <rect x="20" y="155" width="490" height="110" rx="10" fill="#0b132b" :stroke="modOn('dcache') ? '#fbbf24' : '#334155'" stroke-width="2.5" />
+            <text x="265" y="180" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">8-Way D-Cache + secure_cachelines (Plaintext On-Chip Only)</text>
+            <text x="265" y="200" text-anchor="middle" fill="#fbbf24" font-size="10">Tracks Valid | Dirty | Sensitive per 64B Line</text>
+            <text x="265" y="220" text-anchor="middle" fill="#94a3b8" font-size="10">Normal load/store on S=1 -> mcause=25 | Dirty S=1 evict -> WB_EVICT</text>
+            <text x="265" y="244" text-anchor="middle" fill="#38bdf8" font-size="10">PRNG Nonce: {{ fmtNonce.slice(0, 22) }}... (+1/cycle)</text>
+
+            <rect x="585" y="155" width="240" height="110" rx="10" fill="#0b132b" :stroke="modOn('ascon') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
+            <text x="705" y="180" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">ASCON-128a + Dual FSM</text>
+            <text x="705" y="200" text-anchor="middle" fill="#38bdf8" font-size="10">dec_fsm_q (Miss Fill: 102 cyc)</text>
+            <text x="705" y="220" text-anchor="middle" fill="#fbbf24" font-size="10">enc_fsm_q (WB_EVICT: 104 cyc)</text>
+            <text x="705" y="242" text-anchor="middle" fill="#34d399" font-size="10">Tag Fail -> mcause=26 (Discard)</text>
+
+            <rect x="885" y="155" width="155" height="110" rx="10" fill="#0b132b" :stroke="modOn('dram') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
+            <text x="962" y="180" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="bold">Off-Chip DRAM</text>
+            <text x="962" y="202" text-anchor="middle" fill="#94a3b8" font-size="10">.ciphertext_space</text>
+            <text x="962" y="220" text-anchor="middle" fill="#94a3b8" font-size="10">.metadata_space</text>
+            <text x="962" y="240" text-anchor="middle" fill="#fbbf24" font-size="9">CT + {Nonce, Tag}</text>
+          </svg>
+        </div>
+
+        <div class="tracker-strip-card">
+          <div class="strip-hdr">GPR &amp; FPU Taint Strip (<code>gpr_tracker</code> + <code>fpu_tracker</code>)</div>
+          <div class="pill-strip">
+            <div v-for="i in [8, 2, 10, 11]" :key="'g'+i" class="reg-pill" :class="{ sens: gprSens[i], chg: chgGpr[i] }">
+              <span class="rp-name">x{{ i }} ({{ ABI[i] }})</span>
+              <span class="rp-tag">{{ gprSens[i] ? 'SENS' : '0' }}</span>
+              <code class="rp-val">{{ fmt64(gprVals[i]) }}</code>
+            </div>
+            <div v-for="i in [1, 2]" :key="'f'+i" class="reg-pill fpr" :class="{ sens: fprSens[i], chg: chgFpr[i] }">
+              <span class="rp-name">f{{ i }}</span>
+              <span class="rp-tag">{{ fprSens[i] ? 'SENS' : '0' }}</span>
+              <code class="rp-val">{{ fmt64(fprVals[i]) }}</code>
+            </div>
+          </div>
+        </div>
+
+        <div class="tracker-strip-card">
+          <div class="strip-hdr">8-Way D-Cache Strip (<code>cl_tracker</code>)</div>
+          <div class="way-strip">
+            <div v-for="w in ways" :key="w.way" class="way-pill" :class="{ sens: w.valid && w.sensitive, dirty: w.dirty, chg: w.justChanged }">
+              <div class="wp-top"><strong>W{{ w.way }}</strong><span>{{ w.valid ? (w.sensitive ? 'S=1' : 'S=0') : 'INV' }} {{ w.dirty ? 'D=1' : '' }}</span></div>
+              <code class="wp-addr">{{ w.addr }}</code>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- Pipeline + Key + Cache + DRAM SVG Diagram -->
-      <div class="soc-wrap">
-        <svg viewBox="0 0 1060 325" class="soc-svg" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <marker id="p-arr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#475569" /></marker>
-            <marker id="p-hot" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#38bdf8" /></marker>
-            <marker id="p-ok" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#34d399" /></marker>
-          </defs>
-
-          <!-- Pipeline Row (Top) -->
-          <text x="20" y="20" fill="#94a3b8" font-size="11" font-weight="bold">SEREPA 5-STAGE SECURITY PIPELINE</text>
-          <line x1="250" y1="70" x2="310" y2="70" :class="{ 'wire-flow': wireOn('w_if_ex') }" :stroke="wireOn('w_if_ex') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_if_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-          <line x1="530" y1="70" x2="590" y2="70" :class="{ 'wire-flow': wireOn('w_ex_com') }" :stroke="wireOn('w_ex_com') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ex_com') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-          <line x1="420" y1="115" x2="420" y2="175" :class="{ 'wire-flow': wireOn('w_dc_ex') }" :stroke="wireOn('w_dc_ex') ? '#fbbf24' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_dc_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-
-          <rect x="20" y="32" width="230" height="82" rx="10" fill="#0b132b" :stroke="modOn('if_id') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
-          <text x="135" y="57" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">1. IF / ID + serepa_smu</text>
-          <text x="135" y="77" text-anchor="middle" fill="#38bdf8" font-size="10">Decode LENC* / SENC* &amp; Taint Check</text>
-          <text x="135" y="96" text-anchor="middle" fill="#94a3b8" font-size="10">Issue AND Read-Gate Control</text>
-
-          <rect x="310" y="32" width="220" height="82" rx="10" fill="#0b132b" :stroke="modOn('ex') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
-          <text x="420" y="57" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">2. Issue / EX / LSU</text>
-          <text x="420" y="77" text-anchor="middle" fill="#fbbf24" font-size="10">ALU / FPU / LENC-SENC LSU</text>
-          <text x="420" y="96" text-anchor="middle" fill="#94a3b8" font-size="10">Speculative Isolation</text>
-
-          <rect x="590" y="32" width="250" height="82" rx="10" fill="#0b132b" :stroke="activeTrap ? '#ef4444' : (modOn('commit') ? '#34d399' : '#334155')" stroke-width="2.5" />
-          <text x="715" y="57" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">3. Commit + secure_gprs</text>
-          <text x="715" y="77" text-anchor="middle" :fill="activeTrap ? '#ef4444' : '#34d399'" font-size="10" font-weight="bold">{{ activeTrap || 'Non-Speculative Taint Update' }}</text>
-          <text x="715" y="96" text-anchor="middle" fill="#94a3b8" font-size="10">Policy Trap + Physical Scrub</text>
-
-          <!-- Key Chain (Right Top) -->
-          <rect x="875" y="20" width="165" height="94" rx="10" fill="#0b132b" :stroke="keyLocked ? '#34d399' : (modOn('rot') || modOn('km') ? '#38bdf8' : '#334155')" stroke-width="2.5" />
-          <text x="957" y="42" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="bold">RoT → KDF → Key</text>
-          <text x="957" y="61" text-anchor="middle" fill="#38bdf8" font-size="10">RoT: 0x53455245...</text>
-          <text x="957" y="80" text-anchor="middle" :fill="keyLocked ? '#34d399' : '#64748b'" font-size="10">{{ keyLocked ? '0x623441e3... (LOCKED)' : 'Booting KDF...' }}</text>
-          <text x="957" y="98" text-anchor="middle" fill="#94a3b8" font-size="9">12-Round ASCON-p12</text>
-
-          <line x1="957" y1="114" x2="725" y2="175" :class="{ 'wire-flow': wireOn('w_ks_ascon') }" :stroke="keyLocked ? '#34d399' : '#334155'" stroke-width="2.5" />
-
-          <!-- Bottom Row: D-Cache, ASCON+PRNG, DRAM -->
-          <line x1="510" y1="225" x2="585" y2="225" :class="{ 'wire-flow': wireOn('w_ascon_dc') || wireOn('w_dc_ascon') }" :stroke="wireOn('w_ascon_dc') || wireOn('w_dc_ascon') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dc') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-          <line x1="805" y1="225" x2="865" y2="225" :class="{ 'wire-flow': wireOn('w_dram_ascon') || wireOn('w_ascon_dram') }" :stroke="wireOn('w_dram_ascon') || wireOn('w_ascon_dram') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ascon_dram') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-
-          <rect x="20" y="175" width="490" height="110" rx="10" fill="#0b132b" :stroke="modOn('dcache') ? '#fbbf24' : '#334155'" stroke-width="2.5" />
-          <text x="265" y="198" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">8-Way D-Cache + secure_cachelines (Plaintext On-Chip Only)</text>
-          <text x="265" y="218" text-anchor="middle" fill="#fbbf24" font-size="10">Tracks Valid | Dirty | Sensitive per 64B Line</text>
-          <text x="265" y="238" text-anchor="middle" fill="#94a3b8" font-size="10">Normal load/store on S=1 -> mcause=25 | Dirty S=1 evict -> WB_EVICT</text>
-          <text x="265" y="262" text-anchor="middle" fill="#38bdf8" font-size="10">PRNG Nonce: {{ fmtNonce.slice(0, 22) }}... (Increments Every Cycle)</text>
-
-          <rect x="585" y="175" width="220" height="110" rx="10" fill="#0b132b" :stroke="modOn('ascon') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
-          <text x="695" y="200" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">ASCON-128a + Dual FSM</text>
-          <text x="695" y="220" text-anchor="middle" fill="#38bdf8" font-size="10">dec_fsm_q (Miss Fill: 102 cyc)</text>
-          <text x="695" y="238" text-anchor="middle" fill="#fbbf24" font-size="10">enc_fsm_q (WB_EVICT: 104 cyc)</text>
-          <text x="695" y="260" text-anchor="middle" fill="#34d399" font-size="10">Tag Fail -> mcause=26 (Discard)</text>
-
-          <rect x="865" y="175" width="175" height="110" rx="10" fill="#0b132b" :stroke="modOn('dram') ? '#38bdf8' : '#334155'" stroke-width="2.5" />
-          <text x="952" y="200" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="bold">Off-Chip DRAM</text>
-          <text x="952" y="222" text-anchor="middle" fill="#94a3b8" font-size="10">.ciphertext_space</text>
-          <text x="952" y="240" text-anchor="middle" fill="#94a3b8" font-size="10">.metadata_space</text>
-          <text x="952" y="258" text-anchor="middle" fill="#fbbf24" font-size="9">CT + {Nonce, 128b Tag}</text>
-        </svg>
-      </div>
-
-      <!-- Sleek Inline Tracker Strips Throughout the Flow -->
-      <div class="tracker-strip-card">
-        <div class="strip-hdr">GPR &amp; FPU Taint Strip (<code>gpr_tracker</code> + <code>fpu_tracker</code>)</div>
-        <div class="pill-strip">
-          <div v-for="i in [8, 2, 10, 11]" :key="'g'+i" class="reg-pill" :class="{ sens: gprSens[i], chg: chgGpr[i] }">
-            <span class="rp-name">x{{ i }} ({{ ABI[i] }})</span>
-            <span class="rp-tag">{{ gprSens[i] ? 'SENS' : '0' }}</span>
-            <code class="rp-val">{{ fmt64(gprVals[i]) }}</code>
+      <aside ref="sidebarEl" class="demo-sidebar">
+        <div class="side-hdr">Scenario Script ({{ stepIdx }}/{{ allSteps.length }})</div>
+        <div
+          v-for="(st, idx) in allSteps"
+          :key="idx"
+          class="side-step"
+          :data-step="idx"
+          :class="{ done: idx < stepIdx, current: idx === stepIdx, trap: !!st.trap && idx < stepIdx }"
+        >
+          <div class="side-top">
+            <span class="side-phase">{{ st.phase }}</span>
+            <span class="side-cyc">+{{ st.cycCost }} cyc</span>
           </div>
-          <div v-for="i in [1, 2]" :key="'f'+i" class="reg-pill fpr" :class="{ sens: fprSens[i], chg: chgFpr[i] }">
-            <span class="rp-name">f{{ i }}</span>
-            <span class="rp-tag">{{ fprSens[i] ? 'SENS' : '0' }}</span>
-            <code class="rp-val">{{ fmt64(fprVals[i]) }}</code>
-          </div>
+          <div class="side-asm">{{ idx + 1 }}. {{ st.asm }}</div>
+          <div class="side-cmt">{{ st.desc }}</div>
         </div>
-      </div>
-
-      <div class="tracker-strip-card">
-        <div class="strip-hdr">8-Way D-Cache Strip (<code>cl_tracker</code>)</div>
-        <div class="way-strip">
-          <div v-for="w in ways" :key="w.way" class="way-pill" :class="{ sens: w.valid && w.sensitive, dirty: w.dirty, chg: w.justChanged }">
-            <div class="wp-top"><strong>W{{ w.way }}</strong><span>{{ w.valid ? (w.sensitive ? 'S=1' : 'S=0') : 'INV' }} {{ w.dirty ? 'D=1' : '' }}</span></div>
-            <code class="wp-addr">{{ w.addr }}</code>
-          </div>
-        </div>
-      </div>
+      </aside>
     </div>
-
-    <aside ref="sidebarEl" class="demo-sidebar">
-      <div class="side-hdr">Demo Script ({{ stepIdx }}/{{ allSteps.length }})</div>
-      <div
-        v-for="(st, idx) in allSteps"
-        :key="idx"
-        class="side-step"
-        :data-step="idx"
-        :class="{ done: idx < stepIdx, current: idx === stepIdx, trap: !!st.trap && idx < stepIdx }"
-      >
-        <div class="side-top">
-          <span class="side-phase">{{ st.phase }}</span>
-          <span class="side-cyc">+{{ st.cycCost }} cyc</span>
-        </div>
-        <div class="side-asm">{{ idx + 1 }}. {{ st.asm }}</div>
-        <div class="side-cmt">{{ st.desc }}</div>
-      </div>
-    </aside>
   </div>
 </template>
 
@@ -496,15 +522,26 @@ function setTrapBranch(mode: TrapMode) {
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulseBar { 0% { width: 15%; } 50% { width: 92%; } 100% { width: 15%; } }
 
+.full-wrap { display: flex; flex-direction: column; gap: 1rem; margin: 0.75rem 0; }
+.boot-panel { padding: 0.75rem; border-radius: 10px; border: 1px solid rgba(56,189,248,0.35); background: var(--vp-c-bg-soft); display: flex; flex-direction: column; gap: 0.6rem; }
+.panel-hdr { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; }
+.panel-title { display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem; }
+.phase-tag { padding: 0.16rem 0.55rem; border-radius: 999px; background: rgba(56,189,248,0.18); border: 1px solid rgba(56,189,248,0.45); color: #38bdf8; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
+.boot-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.boot-svg { width: 100%; height: auto; display: block; background: #020617; border-radius: 8px; border: 1px solid var(--vp-c-divider); }
+
 .wire-flow { stroke-dasharray: 8 4; animation: dashFlow 0.7s linear infinite; }
-.demo-layout { display: grid; grid-template-columns: 1fr 310px; gap: 1rem; margin: 1rem 0; align-items: start; }
+.demo-layout { display: grid; grid-template-columns: 1fr 310px; gap: 1rem; align-items: start; transition: opacity 0.25s; }
+.demo-layout.unbooted { opacity: 0.75; }
 @media (max-width: 1080px) { .demo-layout { grid-template-columns: 1fr; } }
 .demo-main { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
 .demo-bar { padding: 0.75rem; border-radius: 10px; border: 1px solid var(--vp-c-divider); background: var(--vp-c-bg-soft); display: flex; flex-direction: column; gap: 0.55rem; }
 .demo-btns, .trap-branch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
 .dbtn, .tbtn { padding: 0.4rem 0.75rem; border-radius: 6px; border: 1px solid var(--vp-c-divider); background: var(--vp-c-bg); color: var(--vp-c-text-1); cursor: pointer; font-weight: 600; font-size: 0.8rem; }
+.dbtn:disabled { opacity: 0.45; cursor: not-allowed; }
 .dbtn.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
 .dbtn.glow { border-color: #38bdf8; color: #38bdf8; }
+.dbtn.danger { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
 .tbtn.active { border-color: #38bdf8; background: rgba(56,189,248,0.18); color: #38bdf8; }
 .tbtn.warn.active { border-color: #ef4444; background: rgba(239,68,68,0.18); color: #fca5a5; }
 .tb-lbl { font-size: 0.78rem; font-weight: 700; color: var(--vp-c-text-2); }
@@ -518,7 +555,7 @@ function setTrapBranch(mode: TrapMode) {
 .demo-banner.trapped { border-color: rgba(239,68,68,0.55); background: rgba(239,68,68,0.16); color: #fecaca; }
 
 .ascon-live-box { padding: 0.6rem 0.8rem; border-radius: 8px; border: 1px solid var(--vp-c-divider); background: #020617; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.78rem; }
-.ascon-live-box.dec, .ascon-live-box.kdf { border-color: #38bdf8; box-shadow: 0 0 12px rgba(56,189,248,0.18); }
+.ascon-live-box.dec { border-color: #38bdf8; box-shadow: 0 0 12px rgba(56,189,248,0.18); }
 .ascon-live-box.enc { border-color: #fbbf24; box-shadow: 0 0 12px rgba(251,191,36,0.18); }
 .ascon-live-box.fail { border-color: #ef4444; box-shadow: 0 0 12px rgba(239,68,68,0.22); }
 .ascon-hdr { display: flex; align-items: center; gap: 0.45rem; color: #f8fafc; }
@@ -529,8 +566,8 @@ function setTrapBranch(mode: TrapMode) {
 .prog-bar { height: 4px; border-radius: 999px; background: rgba(148,163,184,0.2); overflow: hidden; }
 .prog-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #34d399); animation: pulseBar 1.2s ease-in-out infinite; }
 
-.soc-wrap { border: 1px solid var(--vp-c-divider); border-radius: 10px; background: #020617; padding: 0.45rem; overflow-x: auto; }
-.soc-svg { width: 100%; min-width: 0; height: auto; display: block; }
+.soc-wrap { border: 1px solid var(--vp-c-divider); border-radius: 10px; background: #020617; padding: 0.45rem; }
+.soc-svg { width: 100%; height: auto; display: block; }
 
 .tracker-strip-card { padding: 0.65rem 0.75rem; border-radius: 10px; border: 1px solid var(--vp-c-divider); background: var(--vp-c-bg-soft); }
 .strip-hdr { font-size: 0.78rem; font-weight: 700; margin-bottom: 0.45rem; color: var(--vp-c-text-2); }
