@@ -18,7 +18,7 @@ type OpType =
   | 'add' | 'addi' | 'xor_self' | 'sub_self' | 'jal' | 'csrrw'
   | 'fmv_w_x' | 'fadd_s' | 'fmv_x_w'
   | 'norm_ld_sens' | 'lenc_auth_fail'
-  | 'ecall' | 'sret' | 'mret'
+  | 'beq' | 'ecall' | 'sret' | 'mret'
 
 interface SimInstr {
   asm: string
@@ -599,6 +599,17 @@ const SCENARIOS: Scenario[] = [
       { asm: 'sw t6, 0(a5)', op: 'sw', rs1: 15, rs2: 31, comment: 'Tainted base a5 with clean rs2=t6: store value is clean.' },
       { asm: 'xor a5, a5, a5', op: 'xor_self', rd: 15, rs1: 15, rs2: 15, comment: 'Clean up pointer a5.' }
     ]
+  }  ,
+  {
+    id: '21_ctrl_flow_trap',
+    title: '21. Optional Control-Flow Trap (SEREPAEnableCtrlFlowTrap -> mcause=27)',
+    category: 'Privilege Scrub',
+    summary: 'Demonstrates mcause=27 (SEREPA_SEC_CTRL_FLOW_VIOLATION) when SEREPAEnableCtrlFlowTrap=1 is enabled in cva6_config_pkg.',
+    steps: [
+      { asm: 'lui s0, 0x80080', op: 'lui', rd: 8, comment: 'Set encrypted base s0.' },
+      { asm: 'lencwu a1, 0(s0)', op: 'lencwu', rd: 11, rs1: 8, comment: 'Load secret into a1 -> gpr_sens_q[11]=1.' },
+      { asm: 'beq a1, zero, fail', op: 'beq', rs1: 11, rs2: 0, comment: 'If SEREPAEnableCtrlFlowTrap=1 -> TRAP mcause=27! If 0 -> branch allowed.' }
+    ]
   }
 ]
 
@@ -695,6 +706,7 @@ const customOp = ref<OpType>('lencd')
 const customRd = ref(10)
 const customRs1 = ref(8)
 const customRs2 = ref(10)
+const enableCtrlFlowTrap = ref(false)
 
 const ALL_SCENARIOS = [...SCENARIOS, ...(SEREPA_57_SCENARIOS as Scenario[])]
 
@@ -823,6 +835,23 @@ function executeInstr(ins: SimInstr, currentStepNum?: number) {
       `TRAP mcause=26! ${ins.asm} failed ASCON-128a tag check. Unauthenticated line discarded, rd NOT written, and registers scrubbed.`,
       `[TRAP mcause=26] ${ins.asm} -> ASCON tag mismatch, line discarded`
     )
+    return
+  }
+
+  if (ins.op === 'beq') {
+    smuInfo.value = { srcSens, rdSets: false, rdClears: false, readGateActive: srcSens && enableCtrlFlowTrap.value }
+    if (srcSens && enableCtrlFlowTrap.value) {
+      raiseTrap(
+        'mcause = 27 (SEREPA_SEC_CTRL_FLOW_VIOLATION)',
+        null,
+        `TRAP mcause=27! ${ins.asm} read a sensitive GPR with SEREPAEnableCtrlFlowTrap=1. Registers scrubbed.`,
+        `[TRAP mcause=27] ${ins.asm} -> control-flow trap raised, registers scrubbed`
+      )
+      return
+    }
+    changedGprs.value = nextChgG; changedFprs.value = nextChgF
+    lastEvent.value = `Committed ${ins.asm}: ${srcSens ? 'SEREPAEnableCtrlFlowTrap=0 so branch on sensitive GPR is allowed.' : 'Operands are clean.'}`
+    pushLog(`[COMMIT] ${ins.asm} -> branch permitted (CtrlFlowTrap=${enableCtrlFlowTrap.value ? 1 : 0})`)
     return
   }
 
@@ -1118,6 +1147,7 @@ function runCustom() {
     fsd:      { asm: `fsd f${r2}, 0(${ABI[r1]})`, comment: '', op, rs1: r1, rs2: r2, isFpRs2: true },
     sencw:    { asm: `sencw ${ABI[r2]}, 0(${ABI[r1]})`, comment: '', op, rs1: r1, rs2: r2 },
     sencd:    { asm: `sencd ${ABI[r2]}, 0(${ABI[r1]})`, comment: '', op, rs1: r1, rs2: r2 },
+    beq:      { asm: `beq ${ABI[r1]}, ${ABI[r2]}, target`, comment: '', op, rs1: r1, rs2: r2 },
     ecall:    { asm: 'ecall', comment: '', op },
     sret:     { asm: 'sret', comment: '', op },
     mret:     { asm: 'mret', comment: '', op }
@@ -1192,6 +1222,7 @@ function runCustom() {
           <option value="fsd">fsd frs2, 0(rs1)</option>
           <option value="sencw">sencw rs2, 0(rs1)</option>
           <option value="sencd">sencd rs2, 0(rs1)</option>
+          <option value="beq">beq rs1, rs2, target (CtrlFlow)</option>
           <option value="ecall">ecall (trap scrub)</option>
           <option value="sret">sret (scrub)</option>
           <option value="mret">mret (scrub)</option>
@@ -1199,6 +1230,7 @@ function runCustom() {
         <label>rd/frd: <input v-model.number="customRd" type="number" min="0" max="31" /></label>
         <label>rs1/frs1: <input v-model.number="customRs1" type="number" min="0" max="31" /></label>
         <label>rs2/frs2: <input v-model.number="customRs2" type="number" min="0" max="31" /></label>
+        <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.78rem;"><input v-model="enableCtrlFlowTrap" type="checkbox" /> SEREPAEnableCtrlFlowTrap (mcause=27)</label>
         <button type="button" class="sim-btn primary" @click="runCustom">Execute Custom</button>
       </div>
 

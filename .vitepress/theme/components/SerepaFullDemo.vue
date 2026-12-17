@@ -8,7 +8,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 
-type TrapMode = 'clean' | 'mcause24' | 'mcause25' | 'mcause26'
+type TrapMode = 'clean' | 'mcause24' | 'mcause25' | 'mcause26' | 'mcause27'
 
 interface DemoStep {
   phase: string
@@ -233,6 +233,16 @@ const branchStep = computed<DemoStep>(() => {
       apply: () => { clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)' }
     }
   }
+  if (trapMode.value === 'mcause27') {
+    return {
+      phase: '6. TRAP mcause=27 (Optional)',
+      asm: 'beq a1, zero, target  # Branch on Sensitive GPR a1 (SEREPAEnableCtrlFlowTrap=1)',
+      desc: 'TRAP mcause=27 (SEREPA_SEC_CTRL_FLOW_VIOLATION)! When SEREPAEnableCtrlFlowTrap=1 in cva6_config_pkg, branching on sensitive a1 traps and scrubs all sensitive GPRs & FPRs!',
+      cycCost: 1, asconBusy: 'fail', asconLabel: 'TRAP mcause=27 — Control-Flow Leak Blocked & Scrubbed!',
+      activeModules: ['if_id', 'ex', 'commit', 'gpr'], activeWires: ['w_if_ex', 'w_ex_com', 'w_com_gpr'], trap: 'mcause = 27',
+      apply: () => { clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 27 (SEREPA_SEC_CTRL_FLOW_VIOLATION)' }
+    }
+  }
   if (trapMode.value === 'mcause26') {
     return {
       phase: '6. TRAP mcause=26',
@@ -394,6 +404,7 @@ function setTrapBranch(mode: TrapMode) {
             <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause24' }" @click="setTrapBranch('mcause24')">Trap mcause=24 (sw leak)</button>
             <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause25' }" @click="setTrapBranch('mcause25')">Trap mcause=25 (lw on D$)</button>
             <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause26' }" @click="setTrapBranch('mcause26')">Trap mcause=26 (Bad Tag)</button>
+            <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause27' }" @click="setTrapBranch('mcause27')">Trap mcause=27 (Branch, Opt.)</button>
           </div>
         </div>
 
