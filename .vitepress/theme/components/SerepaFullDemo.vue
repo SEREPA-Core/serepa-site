@@ -2,7 +2,7 @@
   Project: SEREPA
   File: .vitepress/theme/components/SerepaFullDemo.vue
   Component / Stage: Web Component
-  Description: Two-phase full-width SEREPA demo: (1) Hardware Boot & RoT -> Key Manager -> Key Storage -> ASCON with Boot Reset, (2) 5-Stage Pipeline, D-Cache, Trackers & Trap Scenarios with independent Scenario Reset.
+  Description: Hardware-accurate two-phase SEREPA demo with exact step-by-step highlighting for RoT boot, ASCON decrypt -> D$ -> GPR, GPR -> D$ -> ASCON encrypt -> DRAM, and traps.
   Author: Mohammad Ismael
 -->
 <script setup lang="ts">
@@ -39,40 +39,28 @@ const isBooted = computed(() => bootState.value === 'READY')
 function stopBootTimer() {
   if (bootTimer.value !== null) { clearInterval(bootTimer.value); bootTimer.value = null }
 }
-
 function resetBoot() {
   stopBootTimer()
-  bootState.value = 'RESET'
-  bootRound.value = 0
-  bootCycle.value = 0
+  bootState.value = 'RESET'; bootRound.value = 0; bootCycle.value = 0
   sessionKey.value = '00000000000000000000000000000000'
   resetScenario()
 }
-
 function stepBoot() {
   if (bootState.value === 'READY') { stopBootTimer(); return }
   bootCycle.value++
-  if (bootState.value === 'RESET') {
-    bootState.value = 'KDF_INIT'
-    return
-  }
-  if (bootState.value === 'KDF_INIT') {
-    bootState.value = 'KDF_PERM'
-    bootRound.value = 0
-    return
-  }
+  if (bootState.value === 'RESET') { bootState.value = 'KDF_INIT'; return }
+  if (bootState.value === 'KDF_INIT') { bootState.value = 'KDF_PERM'; bootRound.value = 0; return }
   if (bootState.value === 'KDF_PERM') {
     if (bootRound.value >= 11) {
       bootState.value = 'READY'
       sessionKey.value = '623441e325aad17e60153f911db79090'
       stopBootTimer()
-      bannerText.value = 'SEREPA Ready! Session Key 0x623441e325aad17e60153f911db79090 locked in serepa_key_storage. Select a scenario below.'
+      bannerText.value = 'SEREPA Ready! Session Key 0x623441e325aad17e60153f911db79090 locked in serepa_key_storage.'
     } else {
       bootRound.value++
     }
   }
 }
-
 function autoBoot() {
   if (bootTimer.value !== null) { stopBootTimer(); return }
   if (bootState.value === 'READY') resetBoot()
@@ -81,14 +69,11 @@ function autoBoot() {
     stepBoot()
   }, 180)
 }
-
 function quickBoot() {
   stopBootTimer()
-  bootState.value = 'READY'
-  bootRound.value = 11
-  bootCycle.value = 14
+  bootState.value = 'READY'; bootRound.value = 11; bootCycle.value = 14
   sessionKey.value = '623441e325aad17e60153f911db79090'
-  bannerText.value = 'SEREPA Ready! Session Key 0x623441e325aad17e60153f911db79090 armed. Click "Step Next" or "Auto-Play Scenario".'
+  bannerText.value = 'SEREPA Ready! Click "Step Next" or "Auto-Play Scenario".'
 }
 
 // ---------------- PHASE 2: PIPELINE & SCENARIO ----------------
@@ -145,9 +130,10 @@ const baseSteps: DemoStep[] = [
   {
     phase: '1. Address Setup',
     asm: 'la s0, 0x80080000  |  la sp, 0x80140000',
-    desc: 'Standard address setup in ID -> EX -> Commit. Registers s0 and sp are clean (0).',
+    desc: 'Standard address setup in ID -> EX -> Commit -> GPRs. Registers s0 and sp are clean (0).',
     cycCost: 2, asconBusy: '', asconLabel: 'ASCON-128a Armed & Idle (0 cyc)',
-    activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_if_ex', 'w_ex_com'],
+    activeModules: ['if_id', 'ex', 'commit', 'gpr'],
+    activeWires: ['w_if_ex', 'w_ex_com', 'w_com_gpr'],
     apply: () => {
       clearChg()
       gprVals.value[8] = 0x80080000n; chgGpr.value[8] = true
@@ -156,18 +142,29 @@ const baseSteps: DemoStep[] = [
     }
   },
   {
-    phase: '2. LENC* Cold Miss',
-    asm: 'lencd a0, 0(s0)  # Cold Miss -> ASCON Decrypt (102 cyc)',
-    desc: 'D-Cache misses on 0x80080000. dec_fsm_q fetches CT + {Nonce, Tag}, ASCON-128a decrypts & verifies tag (102 cyc), fills Way 0 (S=1), and taints a0.',
+    phase: '2A. LENC* Miss & ASCON Decrypt',
+    asm: 'lencd a0, 0(s0)  # Off-Chip DRAM -> ASCON DEC -> D-Cache (102 cyc)',
+    desc: 'D-Cache misses on 0x80080000. Off-Chip DRAM sends CT+{Nonce,Tag} to ASCON DEC (102 cyc), which decrypts/authenticates and fills D-Cache Way 0 (S=1). GPR a0 is NOT touched yet!',
     cycCost: 102, asconBusy: 'dec', asconLabel: 'DECRYPTING + AUTH TAG CHECK (102 cyc)',
-    activeModules: ['if_id', 'ex', 'commit', 'dcache', 'ascon', 'dram'],
-    activeWires: ['w_dram_ascon', 'w_ascon_dc', 'w_dc_ex', 'w_ex_com'],
+    activeModules: ['dram', 'ascon', 'dcache'],
+    activeWires: ['w_dram_ascon', 'w_ascon_dc'],
     apply: () => {
       clearChg()
       ways.value[0] = { way: 0, valid: true, addr: '0x80080000', dirty: false, sensitive: true, justChanged: true }
-      gprVals.value[10] = 0xdeadbeafdeadbee0n; gprSens.value[10] = true; chgGpr.value[10] = true
       asconIn.value = 'CT: 0x9f4a81c2... + Tag OK'
-      asconOut.value = 'PT: 0xdeadbeafdeadbee0 -> a0'
+      asconOut.value = 'PT: 0xdeadbeafdeadbee0 -> D$ Way 0'
+    }
+  },
+  {
+    phase: '2B. Decrypt Commit -> GPR a0',
+    asm: 'lencd a0, 0(s0)  # D-Cache -> EX/LSU -> Commit -> GPR a0 (SENS=1)',
+    desc: 'Authentication succeeded! Plaintext 0xdeadbeafdeadbee0 flows from D-Cache -> EX/LSU -> Commit -> GPR a0, setting gpr_sens_q[10]=1.',
+    cycCost: 1, asconBusy: '', asconLabel: 'Decryption Complete -> GPR a0 Tainted',
+    activeModules: ['dcache', 'ex', 'commit', 'gpr'],
+    activeWires: ['w_dc_ex', 'w_ex_com', 'w_com_gpr'],
+    apply: () => {
+      clearChg()
+      gprVals.value[10] = 0xdeadbeafdeadbee0n; gprSens.value[10] = true; chgGpr.value[10] = true
     }
   },
   {
@@ -175,7 +172,8 @@ const baseSteps: DemoStep[] = [
     asm: 'addi a1, a0, 0x10  |  fmv.w.x f1, a0  |  fadd.s f2, f1, f1',
     desc: 'Commit propagates taint across GPR (a1) and FPU (f1, f2) in 3 cycles with zero crypto overhead.',
     cycCost: 3, asconBusy: '', asconLabel: 'ASCON-128a Armed & Idle (0 cyc)',
-    activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_if_ex', 'w_ex_com'],
+    activeModules: ['if_id', 'ex', 'commit', 'gpr'],
+    activeWires: ['w_if_ex', 'w_ex_com', 'w_com_gpr'],
     apply: () => {
       clearChg()
       gprVals.value[11] = 0xdeadbeafdeadbef0n; gprSens.value[11] = true; chgGpr.value[11] = true
@@ -184,22 +182,24 @@ const baseSteps: DemoStep[] = [
     }
   },
   {
-    phase: '4. SENC* Store',
-    asm: 'sencd a1, 0x40(s0)  # Encrypted Store -> Way 1 (D=1, S=1)',
-    desc: 'SENC* of sensitive a1 is permitted. Way 1 (0x80080040) becomes Dirty=1, Sensitive=1 (stays plaintext on-chip until eviction).',
+    phase: '4. SENC* Store (GPR -> D-Cache)',
+    asm: 'sencd a1, 0x40(s0)  # GPR a1 -> EX/LSU -> D-Cache Way 1 (D=1, S=1)',
+    desc: 'Encrypted store sencd reads tainted a1 out of GPRs -> EX/LSU -> D-Cache Way 1 (0x80080040), marking it Dirty=1, Sensitive=1 (stays plaintext on-chip until eviction).',
     cycCost: 4, asconBusy: '', asconLabel: 'D$ Dirty=1, Sensitive=1 (Encrypted on Evict)',
-    activeModules: ['if_id', 'ex', 'commit', 'dcache'], activeWires: ['w_if_ex', 'w_ex_com', 'w_dc_ex'],
+    activeModules: ['gpr', 'if_id', 'ex', 'dcache'],
+    activeWires: ['w_gpr_ex', 'w_if_ex', 'w_ex_dc'],
     apply: () => {
       clearChg()
       ways.value[1] = { way: 1, valid: true, addr: '0x80080040', dirty: true, sensitive: true, justChanged: true }
     }
   },
   {
-    phase: '5. WB_EVICT',
-    asm: 'Set Full -> Evict Way 1 (enc_fsm_q + PRNG Nonce, 104 cyc)',
-    desc: 'Ways 2..7 fill and evict dirty sensitive Way 1. PRNG supplies fresh 128-bit nonce, ASCON-128a encrypts + tags victim line (104 cyc), and DRAM receives CT+{Nonce,Tag}.',
+    phase: '5. WB_EVICT (D$ -> ASCON ENC -> DRAM)',
+    asm: 'Evict Way 1 -> D-Cache -> ASCON ENC (+Nonce) -> Off-Chip DRAM (104 cyc)',
+    desc: 'Ways 2..7 fill and evict dirty sensitive Way 1. Victim plaintext flows D-Cache -> ASCON ENC (with fresh PRNG Nonce) -> Off-Chip DRAM (CT + {Nonce, Tag})!',
     cycCost: 104, asconBusy: 'enc', asconLabel: 'ENCRYPTING WB_EVICT + PRNG NONCE (104 cyc)',
-    activeModules: ['dcache', 'ascon', 'dram'], activeWires: ['w_dc_ascon', 'w_ascon_dram'],
+    activeModules: ['dcache', 'ascon', 'dram'],
+    activeWires: ['w_dc_ascon', 'w_ascon_dram'],
     apply: () => {
       clearChg()
       for (let w = 2; w < 8; w++) {
@@ -207,7 +207,7 @@ const baseSteps: DemoStep[] = [
       }
       ways.value[1] = { way: 1, valid: true, addr: '0x80080200', dirty: false, sensitive: true, justChanged: true }
       asconIn.value = 'PT: Way 1 (0x80080040) + Nonce'
-      asconOut.value = 'CT + Tag -> DRAM [WB_EVICT]'
+      asconOut.value = 'CT + Tag -> Off-Chip DRAM'
     }
   }
 ]
@@ -219,7 +219,7 @@ const branchStep = computed<DemoStep>(() => {
       asm: 'sw a1, 0(sp)  # Standard Store of Sensitive GPR a1',
       desc: 'TRAP mcause=24 (SEREPA_SEC_STORE_GPR_VIOLATION)! Commit suppresses store, triggers Issue AND-gate, and scrubs all sensitive GPRs & FPRs to 0x0!',
       cycCost: 1, asconBusy: 'fail', asconLabel: 'TRAP mcause=24 — Store Blocked & Regfile Scrubbed!',
-      activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_ex_com'], trap: 'mcause = 24',
+      activeModules: ['gpr', 'ex', 'commit'], activeWires: ['w_gpr_ex', 'w_ex_com', 'w_com_gpr'], trap: 'mcause = 24',
       apply: () => { clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 24 (SEREPA_SEC_STORE_GPR_VIOLATION)' }
     }
   }
@@ -229,7 +229,7 @@ const branchStep = computed<DemoStep>(() => {
       asm: 'lw t0, 0(s0)  # Normal Load on Sensitive Way 0',
       desc: 'TRAP mcause=25 (SEREPA_SEC_CACHE_ACCESS_FAULT)! secure_cachelines blocks normal load on Sensitive Way 0, zeros result, and scrubs all registers!',
       cycCost: 1, asconBusy: 'fail', asconLabel: 'TRAP mcause=25 — Cache Access Blocked & Regfile Scrubbed!',
-      activeModules: ['if_id', 'ex', 'commit', 'dcache'], activeWires: ['w_dc_ex', 'w_ex_com'], trap: 'mcause = 25',
+      activeModules: ['dcache', 'ex', 'commit', 'gpr'], activeWires: ['w_dc_ex', 'w_ex_com', 'w_com_gpr'], trap: 'mcause = 25',
       apply: () => { clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 25 (SEREPA_SEC_CACHE_ACCESS_FAULT)' }
     }
   }
@@ -237,9 +237,9 @@ const branchStep = computed<DemoStep>(() => {
     return {
       phase: '6. TRAP mcause=26',
       asm: 'lencd t1, 0(0x80080300)  # Tampered Ciphertext/Tag',
-      desc: 'TRAP mcause=26 (SEREPA_SEC_AUTH_FAILURE)! ASCON-128a tag check fails after 102 cyc; line is discarded (t1 NOT written) and registers are scrubbed!',
+      desc: 'TRAP mcause=26 (SEREPA_SEC_AUTH_FAILURE)! ASCON DEC tag check fails after 102 cyc; line is discarded (never enters D$ or GPRs) and registers are scrubbed!',
       cycCost: 102, asconBusy: 'fail', asconLabel: 'TAG MISMATCH -> mcause=26 (Line Discarded!)',
-      activeModules: ['if_id', 'ex', 'commit', 'ascon', 'dram'], activeWires: ['w_dram_ascon', 'w_ascon_dc'], trap: 'mcause = 26',
+      activeModules: ['dram', 'ascon', 'commit', 'gpr'], activeWires: ['w_dram_ascon', 'w_com_gpr'], trap: 'mcause = 26',
       apply: () => {
         clearChg(); scrubAllRegs(); activeTrap.value = 'mcause = 26 (SEREPA_SEC_AUTH_FAILURE)'
         asconIn.value = 'CT + TAMPERED TAG!'; asconOut.value = 'AUTH FAILED -> DISCARDED'
@@ -251,7 +251,7 @@ const branchStep = computed<DemoStep>(() => {
     asm: 'xor a0, a0, a0  |  xor a1, a1, a1  |  mret',
     desc: 'Clean sanitization & MRET: Issue AND-gate + Commit scrub clear all sensitive GPRs & FPRs cleanly with 0 traps!',
     cycCost: 3, asconBusy: '', asconLabel: 'Clean Privilege Exit (0 Traps)',
-    activeModules: ['if_id', 'ex', 'commit'], activeWires: ['w_if_ex', 'w_ex_com'],
+    activeModules: ['if_id', 'ex', 'commit', 'gpr'], activeWires: ['w_if_ex', 'w_ex_com', 'w_com_gpr'],
     apply: () => { clearChg(); scrubAllRegs(); gprVals.value[10] = 0n; gprVals.value[11] = 0n }
   }
 })
@@ -268,20 +268,15 @@ onUnmounted(() => { stopAuto(); stopBootTimer() })
 
 function resetScenario() {
   stopAuto()
-  stepIdx.value = 0
-  scenCycle.value = 0
-  lastCycDelta.value = 0
+  stepIdx.value = 0; scenCycle.value = 0; lastCycDelta.value = 0
   asconBusy.value = ''
   asconLabel.value = isBooted.value ? 'ASCON-128a Armed & Idle (0 cyc)' : 'Waiting for RoT Boot...'
   asconIn.value = '—'; asconOut.value = '—'
   prngNonce.value = 0xdb2814d85b3e51605763379dae9f3128n
   activeTrap.value = ''
-  gprSens.value = Array(32).fill(false)
-  fprSens.value = Array(32).fill(false)
-  gprVals.value = Array(32).fill(0n)
-  fprVals.value = Array(32).fill(0n)
-  clearChg()
-  ways.value = makeWays()
+  gprSens.value = Array(32).fill(false); fprSens.value = Array(32).fill(false)
+  gprVals.value = Array(32).fill(0n); fprVals.value = Array(32).fill(0n)
+  clearChg(); ways.value = makeWays()
   bannerText.value = isBooted.value
     ? 'Scenario Reset (Session Key remains armed!). Click "Step Next" or "Auto-Play Scenario".'
     : 'Boot SEREPA above first (or click "Quick Boot") to arm the Session Key.'
@@ -394,7 +389,7 @@ function setTrapBranch(mode: TrapMode) {
           </div>
 
           <div class="trap-branch-bar">
-            <span class="tb-lbl">Step 6 Outcome:</span>
+            <span class="tb-lbl">Step 7 Outcome:</span>
             <button type="button" class="tbtn" :class="{ active: trapMode === 'clean' }" @click="setTrapBranch('clean')">Clean MRET</button>
             <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause24' }" @click="setTrapBranch('mcause24')">Trap mcause=24 (sw leak)</button>
             <button type="button" class="tbtn warn" :class="{ active: trapMode === 'mcause25' }" @click="setTrapBranch('mcause25')">Trap mcause=25 (lw on D$)</button>
@@ -433,10 +428,14 @@ function setTrapBranch(mode: TrapMode) {
             <!-- Top Row Wires: IF/ID -> EX/LSU -> Commit -> GPRs/FPRs -->
             <line x1="255" y1="58" x2="305" y2="58" :class="{ 'wire-flow': wireOn('w_if_ex') }" :stroke="wireOn('w_if_ex') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_if_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
             <line x1="560" y1="58" x2="610" y2="58" :class="{ 'wire-flow': wireOn('w_ex_com') }" :stroke="wireOn('w_ex_com') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ex_com') ? 'url(#p-hot)' : 'url(#p-arr)'" />
-            <line x1="870" y1="58" x2="920" y2="58" :class="{ 'wire-flow': wireOn('w_ex_com') }" :stroke="wireOn('w_ex_com') ? '#34d399' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_ex_com') ? 'url(#p-ok)' : 'url(#p-arr)'" />
+            <line x1="870" y1="58" x2="916" y2="58" :class="{ 'wire-flow': wireOn('w_com_gpr') }" :stroke="wireOn('w_com_gpr') ? '#34d399' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_com_gpr') ? 'url(#p-ok)' : 'url(#p-arr)'" />
 
-            <!-- D-Cache -> EX/LSU (Up on Load/Decrypt) -->
-            <line x1="435" y1="152" x2="435" y2="104" :class="{ 'wire-flow': wireOn('w_dc_ex') }" :stroke="wireOn('w_dc_ex') ? '#38bdf8' : '#334155'" stroke-width="3.5" :marker-end="wireOn('w_dc_ex') ? 'url(#p-hot)' : 'url(#p-arr)'" />
+            <!-- GPRs -> EX/LSU (for SENC* / SW reading register out!) -->
+            <path d="M 1010 100 L 1010 124 L 465 124 L 465 104" fill="none" :class="{ 'wire-flow': wireOn('w_gpr_ex') }" :stroke="wireOn('w_gpr_ex') ? '#fbbf24' : '#1e293b'" stroke-width="3" :marker-end="wireOn('w_gpr_ex') ? 'url(#p-amb)' : 'url(#p-arr)'" />
+
+            <!-- D-Cache <-> EX/LSU (Upward on Decrypt/Load, Downward on SENC* Store) -->
+            <line x1="415" y1="152" x2="415" y2="104" :class="{ 'wire-flow': wireOn('w_dc_ex') }" :stroke="wireOn('w_dc_ex') ? '#34d399' : '#1e293b'" stroke-width="3.5" :marker-end="wireOn('w_dc_ex') ? 'url(#p-ok)' : 'url(#p-arr)'" />
+            <line x1="450" y1="100" x2="450" y2="148" :class="{ 'wire-flow': wireOn('w_ex_dc') }" :stroke="wireOn('w_ex_dc') ? '#fbbf24' : '#1e293b'" stroke-width="3.5" :marker-end="wireOn('w_ex_dc') ? 'url(#p-amb)' : 'url(#p-arr)'" />
 
             <!-- Bottom Row Wires: D-Cache (Left) <-> ASCON (Middle) <-> Off-Chip DRAM (Right) -->
             <!-- DECRYPT (LEFTWARD: Off-Chip DRAM -> ASCON -> D-Cache) -->
@@ -463,7 +462,7 @@ function setTrapBranch(mode: TrapMode) {
             <text x="740" y="65" text-anchor="middle" :fill="activeTrap ? '#ef4444' : '#34d399'" font-size="10" font-weight="bold">{{ activeTrap || 'Non-Speculative Taint Update' }}</text>
             <text x="740" y="83" text-anchor="middle" fill="#94a3b8" font-size="10">Policy Trap + Physical Scrub</text>
 
-            <rect x="920" y="18" width="180" height="82" rx="10" fill="#0b132b" :stroke="modOn('commit') ? '#fbbf24' : '#334155'" stroke-width="2.5" />
+            <rect x="920" y="18" width="180" height="82" rx="10" fill="#0b132b" :stroke="modOn('gpr') ? '#fbbf24' : '#334155'" stroke-width="2.5" />
             <text x="1010" y="44" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="bold">GPRs &amp; FPRs</text>
             <text x="1010" y="64" text-anchor="middle" fill="#fbbf24" font-size="10">x0..x31 | f0..f31</text>
             <text x="1010" y="83" text-anchor="middle" fill="#38bdf8" font-size="10">Tainted: {{ gprSens.filter(Boolean).length }} GPR, {{ fprSens.filter(Boolean).length }} FPR</text>
